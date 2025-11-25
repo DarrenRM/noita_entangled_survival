@@ -42,55 +42,29 @@ function dropped_backpack.create_at_death(player_data, x, y)
     )
     
     if not bp_entity or bp_entity == 0 then
-        -- Fallback: create a simple entity
-        bp_entity = EntityCreateNew("survival_dropped_backpack")
-        EntitySetTransform(bp_entity, x, y)
-        EntityAddTag(bp_entity, "survival_dropped_backpack")
-        
-        -- Add visual (use stash sprite from game assets)
-        EntityAddComponent2(bp_entity, "SpriteComponent", {
-            image_file = "data/buildings_gfx/stash.png",
-            z_index = 10,
-        })
-        
-        -- Add physics
-        EntityAddComponent2(bp_entity, "VelocityComponent", {})
-        
-        -- Make interactable
-        EntityAddComponent2(bp_entity, "InteractableComponent", {
-            name = "survival_dropped_backpack",
-            ui_text = "$survival_open_dropped_backpack",
-            radius = 20,
-        })
+        print("[Survival] ERROR: Failed to load dropped_backpack.xml")
+        return nil
     end
     
-    -- Store serialized spell data in the entity
+    -- Store serialized spell data in the existing VariableStorageComponent
     local spell_data_string = bitser.dumps(spells)
     
-    EntityAddComponent2(bp_entity, "VariableStorageComponent", {
-        name = "spell_data",
-        value_string = spell_data_string,
-    })
-    
-    -- Store owner info
-    EntityAddComponent2(bp_entity, "VariableStorageComponent", {
-        name = "owner_peer_id",
-        value_string = player_data.peer_id or ctx.my_id,
-    })
-    
-    EntityAddComponent2(bp_entity, "VariableStorageComponent", {
-        name = "owner_name",
-        value_string = player_data.name or "Unknown",
-    })
-    
-    -- Add interaction script
-    EntityAddComponent2(bp_entity, "LuaComponent", {
-        script_interacting = "mods/quant.ew/files/system/survival/dropped_backpack_interact.lua",
-    })
+    -- Find and update existing storage components (from XML)
+    local all_storage = EntityGetComponentIncludingDisabled(bp_entity, "VariableStorageComponent") or {}
+    for _, comp in ipairs(all_storage) do
+        local name = ComponentGetValue2(comp, "name")
+        if name == "spell_data" then
+            ComponentSetValue2(comp, "value_string", spell_data_string)
+        elseif name == "owner_peer_id" then
+            ComponentSetValue2(comp, "value_string", tostring(player_data.peer_id or ctx.my_id))
+        elseif name == "owner_name" then
+            ComponentSetValue2(comp, "value_string", player_data.name or "Unknown")
+        end
+    end
     
     print("[Survival] Dropped backpack created with " .. #spells .. " spells")
     
-    -- Notify network
+    -- Notify network (don't create duplicate on local machine)
     rpc.dropped_backpack_created(x, y, spell_data_string, player_data.name or "Unknown")
     
     return bp_entity
@@ -146,7 +120,12 @@ function dropped_backpack.open(backpack_entity)
         return
     end
     
-    print("[Survival] Opening dropped backpack")
+    -- Prevent opening same backpack multiple times
+    if open_dropped_backpack == backpack_entity then
+        return
+    end
+    
+    print("[Survival] Opening dropped backpack: " .. tostring(backpack_entity))
     
     -- Get spell data from entity
     local storage = EntityGetFirstComponentIncludingDisabled(
@@ -374,11 +353,15 @@ function dropped_backpack.render_ui()
             if slot_index <= #open_dropped_backpack_spells then
                 local spell = open_dropped_backpack_spells[slot_index]
                 
-                -- Try to show spell icon
-                -- For now, just show a placeholder and the filename
+                -- Show a filled slot indicator
                 GuiZSetForNextWidget(gui, -98)
-                GuiImage(gui, widget_id + 1000, slot_x + 2, slot_y + 2,
-                    "data/ui_gfx/inventory/item_bg_yellow.png", 1, 0.8, 0)
+                GuiImageNinePiece(gui, widget_id + 1000, slot_x + 2, slot_y + 2, 
+                    SLOT_SIZE - 4, SLOT_SIZE - 4, 1,
+                    "data/ui_gfx/decorations/9piece0_gray.png")
+                
+                -- Show spell number in slot
+                GuiZSetForNextWidget(gui, -97)
+                GuiText(gui, slot_x + 6, slot_y + 5, tostring(slot_index))
                 
                 -- Click to take spell
                 GuiOptionsAddForNextWidget(gui, 4)  -- GUI_OPTION.ClickCaptured

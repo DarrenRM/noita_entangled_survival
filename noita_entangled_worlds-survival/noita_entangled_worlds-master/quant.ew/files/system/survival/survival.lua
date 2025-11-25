@@ -455,14 +455,8 @@ function check_nearby_interactables()
         return
     end
     
-    -- Check for dropped backpacks
-    local dropped_backpacks = EntityGetInRadiusWithTag(x, y, interact_radius, "survival_dropped_backpack")
-    if dropped_backpacks and #dropped_backpacks > 0 then
-        if dropped_backpack then
-            dropped_backpack.open(dropped_backpacks[1])
-        end
-        return
-    end
+    -- Note: Dropped backpacks are handled by their InteractableComponent + LuaComponent
+    -- which calls the survival_open_dropped_backpack cross-call
 end
 
 -- ============================================================================

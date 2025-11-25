@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- Dropped Backpack Entity - Spawned when player dies, contains their spells -->
-<!-- Uses the game's stash sprite (data/buildings_gfx/stash.png) -->
+<!-- Based on the game's chest_random.xml structure -->
 <Entity 
     name="survival_dropped_backpack"
     tags="survival_dropped_backpack,teleportable_NOT,item_physics">
@@ -9,36 +9,39 @@
         name="Dropped Backpack"
     />
     
-    <!-- Use the stash sprite from game assets -->
+    <!-- Use chest_random sprite (a single chest image) -->
     <SpriteComponent
         _tags="enabled_in_world"
-        image_file="data/buildings_gfx/stash.png"
+        image_file="data/buildings_gfx/chest_random.png"
         z_index="10"
         offset_x="10"
         offset_y="10"
     />
     
-    <PhysicsBodyComponent
+    <PhysicsBodyComponent 
         _tags="enabled_in_world"
-        uid="1"
-        allow_sleep="1"
-        angular_damping="0.5"
-        linear_damping="0.1"
-        is_bullet="0"
+        uid="1" 
+        allow_sleep="1" 
+        angular_damping="0" 
+        fixed_rotation="0" 
+        is_bullet="1" 
+        linear_damping="0"
         auto_clean="0"
+        hax_fix_going_through_ground="1"
         on_death_leave_physics_body="0"
+        on_death_really_leave_body="0"
     />
     
-    <PhysicsImageShapeComponent
+    <PhysicsImageShapeComponent 
         body_id="1"
         centered="1"
-        image_file="data/buildings_gfx/stash.png"
-        material="wood_static"
+        image_file="data/buildings_gfx/chest_random.png"
+        material="wood_prop"
     />
     
     <InteractableComponent
         name="survival_dropped_backpack"
-        ui_text="Press E to open dropped backpack"
+        ui_text="Press E to open"
         radius="25"
     />
     
@@ -82,4 +85,3 @@
     />
     
 </Entity>
-
