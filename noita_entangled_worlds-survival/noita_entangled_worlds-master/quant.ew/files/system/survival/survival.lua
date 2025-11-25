@@ -211,6 +211,7 @@ function drop_wands_at_location(player_entity, x, y)
                     EntitySetTransform(item, drop_x, y - 10)
                     
                     -- Enable in world (standard item tags)
+                    -- This should handle sprites properly via the tag system
                     EntitySetComponentsWithTagEnabled(item, "enabled_in_world", true)
                     EntitySetComponentsWithTagEnabled(item, "enabled_in_hand", false)
                     EntitySetComponentsWithTagEnabled(item, "enabled_in_inventory", false)
@@ -221,18 +222,14 @@ function drop_wands_at_location(player_entity, x, y)
                         EntitySetComponentIsEnabled(item, physics, true)
                     end
                     
-                    -- Explicitly enable ALL sprite components on the wand
+                    -- Only enable sprites tagged for world display (not spell children)
+                    -- The "enabled_in_world" tag should have handled this, but just in case
+                    -- we only touch the wand's own sprites, NOT children (which are spells)
                     local sprites = EntityGetComponentIncludingDisabled(item, "SpriteComponent") or {}
                     for _, sprite in ipairs(sprites) do
-                        EntitySetComponentIsEnabled(item, sprite, true)
-                    end
-                    
-                    -- Also check child entities for sprites (wand glow effects etc)
-                    local wand_children = EntityGetAllChildren(item) or {}
-                    for _, wand_child in ipairs(wand_children) do
-                        local child_sprites = EntityGetComponentIncludingDisabled(wand_child, "SpriteComponent") or {}
-                        for _, sprite in ipairs(child_sprites) do
-                            EntitySetComponentIsEnabled(wand_child, sprite, true)
+                        -- Only enable if it has the enabled_in_world tag or no special tags
+                        if ComponentHasTag(sprite, "enabled_in_world") then
+                            EntitySetComponentIsEnabled(item, sprite, true)
                         end
                     end
                     
