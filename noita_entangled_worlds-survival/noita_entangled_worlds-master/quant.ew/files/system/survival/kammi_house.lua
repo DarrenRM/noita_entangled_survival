@@ -23,11 +23,14 @@ local house_state = {
 }
 
 -- Configuration
-local INTERACT_RADIUS = 50
+local INTERACT_RADIUS = 80  -- Increased for better coverage of house area
 local INTERIOR_OFFSET_X = 0
 local INTERIOR_OFFSET_Y = -30  -- Inside the house (above ground level)
 local EXTERIOR_OFFSET_X = 60   -- Outside the house entrance
 local EXTERIOR_OFFSET_Y = 0
+
+-- Track current interaction state (so we don't recalculate in check_interaction)
+local current_action = nil
 
 -- ============================================================================
 -- GIVE KAMMI TO PLAYER
@@ -173,6 +176,7 @@ end
 function kammi_house.check_proximity_and_prompt()
     house_state.show_prompt = false
     house_state.prompt_text = ""
+    current_action = nil
     
     if not house_state.placed or not house_state.position then
         return false, nil
@@ -185,7 +189,7 @@ function kammi_house.check_proximity_and_prompt()
     local px, py = EntityGetTransform(ctx.my_player.entity)
     
     if house_state.player_inside then
-        -- Player is inside, check if near exit point
+        -- Player is inside, check if near exit point (anywhere inside counts)
         local dist_to_interior = math.sqrt(
             (px - house_state.interior_pos.x)^2 + 
             (py - house_state.interior_pos.y)^2
@@ -194,10 +198,11 @@ function kammi_house.check_proximity_and_prompt()
         if dist_to_interior < INTERACT_RADIUS then
             house_state.show_prompt = true
             house_state.prompt_text = "[ E ] Exit Base"
+            current_action = "exit"
             return true, "exit"
         end
     else
-        -- Player is outside, check if near house
+        -- Player is outside, check if near house center
         local dist_to_house = math.sqrt(
             (px - house_state.position.x)^2 + 
             (py - house_state.position.y)^2
@@ -206,6 +211,7 @@ function kammi_house.check_proximity_and_prompt()
         if dist_to_house < INTERACT_RADIUS then
             house_state.show_prompt = true
             house_state.prompt_text = "[ E ] Enter Base"
+            current_action = "enter"
             return true, "enter"
         end
     end
@@ -222,20 +228,22 @@ function kammi_house.check_interaction()
         return
     end
     
-    -- Check for E key press
-    local interact_key = 18  -- E key
-    if not InputIsKeyJustDown(interact_key) then
+    -- Check for E key press (key code 18 = E)
+    if not InputIsKeyJustDown(18) then
         return
     end
     
-    local near, action = kammi_house.check_proximity_and_prompt()
+    print("[Survival] E key pressed, current_action: " .. tostring(current_action))
     
-    if near then
-        if action == "enter" then
-            kammi_house.enter_house()
-        elseif action == "exit" then
-            kammi_house.exit_house()
-        end
+    -- Use the cached action from check_proximity_and_prompt
+    if current_action == "enter" then
+        print("[Survival] Entering house...")
+        kammi_house.enter_house()
+    elseif current_action == "exit" then
+        print("[Survival] Exiting house...")
+        kammi_house.exit_house()
+    else
+        print("[Survival] No action available (not near house)")
     end
 end
 
