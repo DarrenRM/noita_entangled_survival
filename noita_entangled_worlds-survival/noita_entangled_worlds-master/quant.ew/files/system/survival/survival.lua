@@ -132,20 +132,21 @@ function module.handle_player_death(player_entity)
     end
     
     -- 3. Disable Controls
-    local controls = EntityGetFirstComponentIncludingDisabled(player_entity, "ControlsComponent")
-    if controls then
+    local all_controls = EntityGetComponentIncludingDisabled(player_entity, "ControlsComponent") or {}
+    for _, controls in ipairs(all_controls) do
         ComponentSetValue2(controls, "enabled", false)
+        EntitySetComponentIsEnabled(player_entity, controls, false)
     end
     
     -- 4. Disable Interaction/Hitbox
-    local hitbox = EntityGetFirstComponentIncludingDisabled(player_entity, "HitboxComponent")
-    if hitbox then
+    local all_hitboxes = EntityGetComponentIncludingDisabled(player_entity, "HitboxComponent") or {}
+    for _, hitbox in ipairs(all_hitboxes) do
         EntitySetComponentIsEnabled(player_entity, hitbox, false)
     end
     
     -- 5. Make enemies ignore player
-    local genome = EntityGetFirstComponentIncludingDisabled(player_entity, "GenomeDataComponent")
-    if genome then
+    local all_genomes = EntityGetComponentIncludingDisabled(player_entity, "GenomeDataComponent") or {}
+    for _, genome in ipairs(all_genomes) do
         EntitySetComponentIsEnabled(player_entity, genome, false)
     end
     
@@ -167,21 +168,28 @@ function module.respawn_player()
     end
     
     -- 2. Re-enable Controls
-    local controls = EntityGetFirstComponentIncludingDisabled(player_entity, "ControlsComponent")
-    if controls then
+    local all_controls = EntityGetComponentIncludingDisabled(player_entity, "ControlsComponent") or {}
+    for _, controls in ipairs(all_controls) do
         ComponentSetValue2(controls, "enabled", true)
+        EntitySetComponentIsEnabled(player_entity, controls, true)
     end
     
     -- 3. Re-enable Hitbox
-    local hitbox = EntityGetFirstComponentIncludingDisabled(player_entity, "HitboxComponent")
-    if hitbox then
+    local all_hitboxes = EntityGetComponentIncludingDisabled(player_entity, "HitboxComponent") or {}
+    for _, hitbox in ipairs(all_hitboxes) do
         EntitySetComponentIsEnabled(player_entity, hitbox, true)
     end
     
     -- 4. Re-enable Genome
-    local genome = EntityGetFirstComponentIncludingDisabled(player_entity, "GenomeDataComponent")
-    if genome then
+    local all_genomes = EntityGetComponentIncludingDisabled(player_entity, "GenomeDataComponent") or {}
+    for _, genome in ipairs(all_genomes) do
         EntitySetComponentIsEnabled(player_entity, genome, true)
+    end
+    
+    -- Reset velocity
+    local char_comp = EntityGetFirstComponentIncludingDisabled(player_entity, "CharacterDataComponent")
+    if char_comp then
+         ComponentSetValue2(char_comp, "mVelocity", 0, 0)
     end
     
     -- Teleport to spawn point
