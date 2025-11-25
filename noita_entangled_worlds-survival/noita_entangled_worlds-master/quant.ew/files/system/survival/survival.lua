@@ -252,6 +252,12 @@ function set_sprite_visibility(entity, visible)
     local sprites = EntityGetComponentIncludingDisabled(entity, "SpriteComponent") or {}
     for _, sprite in ipairs(sprites) do
         EntitySetComponentIsEnabled(entity, sprite, visible)
+        -- Force update?
+        if visible then EntityRefreshSprite(entity, sprite) end
+        
+        if not visible then
+             print("[Survival] Hidden sprite on: " .. tostring(EntityGetName(entity)) .. " (" .. tostring(entity) .. ")")
+        end
     end
     
     local children = EntityGetAllChildren(entity) or {}
@@ -318,8 +324,8 @@ end
 function give_starter_loadout(player_entity)
     local x, y = EntityGetTransform(player_entity)
     local wands = {
-        "data/entities/items/wand_level_01.xml",
-        "data/entities/items/wand_unshuffle_01.xml"
+        "data/entities/items/starting_wand_rng.xml",
+        "data/entities/items/starting_bomb_wand_rng.xml"
     }
     
     local first_wand = nil
@@ -334,15 +340,33 @@ function give_starter_loadout(player_entity)
     end
     
     if inventory_quick then
+        -- Find next available slot
+        local next_slot = 0
+        local items = EntityGetAllChildren(inventory_quick) or {}
+        local used_slots = {}
+        for _, item in ipairs(items) do
+            local item_comp = EntityGetFirstComponentIncludingDisabled(item, "ItemComponent")
+            if item_comp then
+                local sx, sy = ComponentGetValue2(item_comp, "inventory_slot")
+                used_slots[sx] = true
+            end
+        end
+        
         for i, wand_path in ipairs(wands) do
             local wand = EntityLoad(wand_path, x, y)
             if wand and wand ~= 0 then
                 EntityAddChild(inventory_quick, wand)
                 
+                -- Find free slot
+                while used_slots[next_slot] do
+                    next_slot = next_slot + 1
+                end
+                
                 local item_comp = EntityGetFirstComponentIncludingDisabled(wand, "ItemComponent")
                 if item_comp then
-                    ComponentSetValue2(item_comp, "inventory_slot", i - 1, 0)
+                    ComponentSetValue2(item_comp, "inventory_slot", next_slot, 0)
                     ComponentSetValue2(item_comp, "has_been_picked_by_player", true)
+                    used_slots[next_slot] = true
                 end
                 
                 EntitySetComponentsWithTagEnabled(wand, "enabled_in_world", false)
