@@ -343,7 +343,9 @@ local function player_died()
         local success, result = pcall(function()
             return CrossCall("survival_handle_death", ctx.my_player.entity)
         end)
-        if success and result then
+        if not success then
+            print("[Error] Survival death handler failed: " .. tostring(result))
+        elseif result then
             return -- Survival mode handled the death
         end
     end
@@ -630,8 +632,11 @@ function module.on_world_update_host()
             gameover_primed = true
         end
         if gameover_primed and not any_player_alive then
-            print("Triggering a game over")
-            rpc.trigger_game_over("No players are alive")
+            -- In survival mode, we respawn, so don't end the game just because everyone is temporarily dead
+            if not ctx.proxy_opt.survival_mode then
+                print("Triggering a game over")
+                rpc.trigger_game_over("No players are alive")
+            end
         end
     end
 end

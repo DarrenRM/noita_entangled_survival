@@ -121,8 +121,7 @@ function module.handle_player_death(player_entity)
         ComponentSetValue2(damage_model, "mInvincibilityFrames", 600) -- 10s invincibility
         
         -- Disable taking damage completely
-        -- We rely on mInvincibilityFrames mostly, but let's also clear any fire/stains
-        EntityRemoveStainStatusEffect(player_entity, "FIRE", 10000)
+        -- We rely on mInvincibilityFrames mostly, but let's also clear fire frames
         ComponentSetValue2(damage_model, "mFireFramesLeft", 0)
     end
     
