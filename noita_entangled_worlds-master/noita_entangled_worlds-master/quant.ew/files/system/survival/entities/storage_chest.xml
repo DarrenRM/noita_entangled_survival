@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Storage Chest Entity - Placeable chest for storing spells -->
+<Entity 
+    name="survival_chest"
+    tags="survival_chest,teleportable_NOT,prop">
+    
+    <UIInfoComponent
+        name="Storage Chest"
+    />
+    
+    <SpriteComponent
+        _tags="enabled_in_world"
+        image_file="data/buildings_gfx/chest_random.png"
+        z_index="5"
+        offset_x="16"
+        offset_y="16"
+    />
+    
+    <InteractableComponent
+        name="survival_chest"
+        ui_text="Press E to open storage chest"
+        radius="30"
+    />
+    
+    <!-- Chest contents (serialized spell data) -->
+    <VariableStorageComponent
+        name="chest_contents"
+        value_string=""
+    />
+    
+    <!-- Network ID for syncing -->
+    <VariableStorageComponent
+        name="chest_id"
+        value_int="0"
+    />
+    
+    <LuaComponent
+        script_interacting="mods/quant.ew/files/system/survival/chest_interact.lua"
+    />
+    
+    <LightComponent
+        _tags="enabled_in_world"
+        r="150"
+        g="150"
+        b="200"
+        radius="30"
+        fade_out_time="0.5"
+    />
+    
+</Entity>
+

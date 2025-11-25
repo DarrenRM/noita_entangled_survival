@@ -311,5 +311,33 @@ util.add_cross_call("survival_is_active", function()
     return ctx.proxy_opt.survival_mode == true
 end)
 
+-- Open dropped backpack (from interaction script)
+util.add_cross_call("survival_open_dropped_backpack", function(entity_id)
+    if dropped_backpack then
+        dropped_backpack.open(entity_id)
+    end
+end)
+
+-- Open storage chest (from interaction script)
+util.add_cross_call("survival_open_chest", function(entity_id)
+    if storage_chest then
+        storage_chest.open(entity_id)
+    end
+end)
+
+-- Place storage chest (from throw script)
+util.add_cross_call("survival_place_chest", function(x, y)
+    if storage_chest then
+        storage_chest.place_chest(x, y)
+    end
+end)
+
+-- Place house (from kammi throw script)
+util.add_cross_call("survival_place_house", function(x, y)
+    if kammi_house then
+        kammi_house.place_house(x, y)
+    end
+end)
+
 return module
 

@@ -156,6 +156,12 @@ local function load_modules()
     if ctx.proxy_opt.pvp then
         ctx.load_system("pvp")
     end
+    
+    -- Survival Mode system
+    if ctx.proxy_opt.survival_mode then
+        ctx.load_system("survival")
+        print("[Survival] Survival mode enabled")
+    end
     -- print("world_info", np.GetWorldInfo().chunk_loaded)
 end
 

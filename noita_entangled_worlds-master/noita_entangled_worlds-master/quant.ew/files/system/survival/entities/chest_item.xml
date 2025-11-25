@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Storage Chest Item - Carriable item that places a chest when thrown -->
+<Entity 
+    name="survival_chest_item"
+    tags="survival_chest_item,item_pickup,teleportable">
+    
+    <UIInfoComponent
+        name="Storage Chest"
+    />
+    
+    <SpriteComponent
+        _tags="enabled_in_world,enabled_in_hand"
+        image_file="data/buildings_gfx/chest_random.png"
+        z_index="1"
+        offset_x="16"
+        offset_y="16"
+    />
+    
+    <SpriteComponent
+        _tags="enabled_in_inventory"
+        image_file="data/buildings_gfx/chest_random.png"
+        z_index="1"
+        offset_x="0"
+        offset_y="0"
+    />
+    
+    <PhysicsBodyComponent
+        _tags="enabled_in_world"
+        uid="1"
+        allow_sleep="1"
+        auto_clean="1"
+    />
+    
+    <PhysicsImageShapeComponent
+        body_id="1"
+        centered="1"
+        image_file="data/buildings_gfx/chest_random.png"
+        material="wood_prop"
+    />
+    
+    <ItemComponent
+        item_name="Storage Chest"
+        ui_sprite="data/buildings_gfx/chest_random.png"
+        play_spinning_animation="0"
+        stats_count_as_item_pick_up="1"
+    />
+    
+    <LuaComponent
+        script_throw_item="mods/quant.ew/files/system/survival/chest_place.lua"
+    />
+    
+</Entity>
+

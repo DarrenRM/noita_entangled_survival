@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- House Door Entity - Toggleable door for the survival house -->
+<Entity 
+    name="survival_door"
+    tags="survival_door">
+    
+    <SpriteComponent
+        image_file="mods/quant.ew/files/system/survival/sprites/door_closed.png"
+        z_index="0"
+        offset_x="8"
+        offset_y="12"
+    />
+    
+    <InteractableComponent
+        name="survival_door"
+        ui_text="Press E to open/close door"
+        radius="20"
+    />
+    
+    <!-- Door collision (disabled when open) -->
+    <PhysicsBody2Component
+        _tags="door_physics"
+        is_kinematic="1"
+        auto_create_friction_joints="0"
+    />
+    
+    <LuaComponent
+        script_interacting="mods/quant.ew/files/system/survival/door_interact.lua"
+    />
+    
+    <!-- Door state -->
+    <VariableStorageComponent
+        name="door_open"
+        value_bool="false"
+    />
+    
+</Entity>
+
