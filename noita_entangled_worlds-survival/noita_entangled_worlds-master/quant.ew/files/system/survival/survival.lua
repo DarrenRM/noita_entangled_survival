@@ -112,7 +112,10 @@ function module.handle_player_death(player_entity)
     
     -- === SIMPLE DEATH HANDLING (like Dead Isn't Dead) ===
     
-    -- 1. Restore HP to max and make invulnerable
+    -- 1. Play death sound
+    GamePlaySound("data/audio/Desktop/player.bank", "player/death", x, y)
+    
+    -- 2. Restore HP to max and make invulnerable
     local damage_model = EntityGetFirstComponentIncludingDisabled(player_entity, "DamageModelComponent")
     if damage_model then
         local max_hp = ComponentGetValue2(damage_model, "max_hp")
@@ -122,16 +125,10 @@ function module.handle_player_death(player_entity)
         ComponentSetValue2(damage_model, "mInvincibilityFrames", 60 * 60) -- 60 seconds worth
     end
     
-    -- 2. Disable controls so player can't move
+    -- 3. Disable controls so player can't move
     local controls = EntityGetFirstComponentIncludingDisabled(player_entity, "ControlsComponent")
     if controls then
         ComponentSetValue2(controls, "enabled", false)
-    end
-    
-    -- 3. Add blindness effect for visual feedback (like Dead Isn't Dead)
-    local blindness = GetGameEffectLoadTo(player_entity, "BLINDNESS", true)
-    if blindness then
-        ComponentSetValue2(blindness, "frames", RESPAWN_DELAY * 60 + 30)
     end
     
     -- 4. Teleport player to death location immediately (they'll see their death spot)
@@ -263,34 +260,52 @@ function give_starter_loadout(player_entity)
     end
     
     if inventory_quick then
-        -- Find which slots are already used
+        -- Move any existing items in slots 0 and 1 to higher slots
         local items = EntityGetAllChildren(inventory_quick) or {}
         local used_slots = {}
+        
+        -- First pass: find all used slots
         for _, item in ipairs(items) do
             local item_comp = EntityGetFirstComponentIncludingDisabled(item, "ItemComponent")
             if item_comp then
                 local sx, sy = ComponentGetValue2(item_comp, "inventory_slot")
-                used_slots[sx] = true
+                used_slots[sx] = item
             end
         end
         
-        -- Add wands to free slots
-        local next_slot = 0
+        -- Move items from slots 0 and 1 to higher slots (starting at slot 4)
+        local next_free = 4
+        for slot = 0, 1 do
+            if used_slots[slot] then
+                -- Find a free slot starting from 4
+                while used_slots[next_free] do
+                    next_free = next_free + 1
+                end
+                
+                local item = used_slots[slot]
+                local item_comp = EntityGetFirstComponentIncludingDisabled(item, "ItemComponent")
+                if item_comp then
+                    ComponentSetValue2(item_comp, "inventory_slot", next_free, 0)
+                    used_slots[next_free] = item
+                    used_slots[slot] = nil
+                    print("[Survival] Moved item from slot " .. slot .. " to slot " .. next_free)
+                end
+                next_free = next_free + 1
+            end
+        end
+        
+        -- Add wands to slots 0 and 1
         for i, wand_path in ipairs(wands) do
             local wand = EntityLoad(wand_path, x, y)
             if wand and wand ~= 0 then
                 EntityAddChild(inventory_quick, wand)
                 
-                -- Find next free slot
-                while used_slots[next_slot] do
-                    next_slot = next_slot + 1
-                end
+                local slot = i - 1  -- Slot 0 for first wand, slot 1 for second
                 
                 local item_comp = EntityGetFirstComponentIncludingDisabled(wand, "ItemComponent")
                 if item_comp then
-                    ComponentSetValue2(item_comp, "inventory_slot", next_slot, 0)
+                    ComponentSetValue2(item_comp, "inventory_slot", slot, 0)
                     ComponentSetValue2(item_comp, "has_been_picked_by_player", true)
-                    used_slots[next_slot] = true
                 end
                 
                 -- Set correct visibility tags
@@ -299,7 +314,7 @@ function give_starter_loadout(player_entity)
                 EntitySetComponentsWithTagEnabled(wand, "enabled_in_inventory", true)
                 
                 if i == 1 then first_wand = wand end
-                print("[Survival] Gave wand: " .. wand_path)
+                print("[Survival] Gave wand in slot " .. slot .. ": " .. wand_path)
             end
         end
     end
