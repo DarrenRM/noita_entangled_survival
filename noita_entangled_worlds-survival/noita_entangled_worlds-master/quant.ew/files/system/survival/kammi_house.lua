@@ -7,6 +7,9 @@ local rpc = net.new_rpc_namespace()
 
 local kammi_house = {}
 
+-- GUI for interaction prompts
+local gui = nil
+
 -- House state
 local house_state = {
     placed = false,
@@ -15,6 +18,8 @@ local house_state = {
     exterior_pos = nil,   -- {x, y} - where players teleport when exiting (entrance)
     interior_pos = nil,   -- {x, y} - where players teleport when entering (inside)
     player_inside = false, -- is local player inside the house?
+    show_prompt = false,   -- should we show the E prompt?
+    prompt_text = "",      -- text to display
 }
 
 -- Configuration
@@ -165,6 +170,49 @@ end
 -- ENTER/EXIT SYSTEM
 -- ============================================================================
 
+function kammi_house.check_proximity_and_prompt()
+    house_state.show_prompt = false
+    house_state.prompt_text = ""
+    
+    if not house_state.placed or not house_state.position then
+        return false, nil
+    end
+    
+    if ctx.my_player == nil or ctx.my_player.entity == nil then
+        return false, nil
+    end
+    
+    local px, py = EntityGetTransform(ctx.my_player.entity)
+    
+    if house_state.player_inside then
+        -- Player is inside, check if near exit point
+        local dist_to_interior = math.sqrt(
+            (px - house_state.interior_pos.x)^2 + 
+            (py - house_state.interior_pos.y)^2
+        )
+        
+        if dist_to_interior < INTERACT_RADIUS then
+            house_state.show_prompt = true
+            house_state.prompt_text = "[ E ] Exit Base"
+            return true, "exit"
+        end
+    else
+        -- Player is outside, check if near house
+        local dist_to_house = math.sqrt(
+            (px - house_state.position.x)^2 + 
+            (py - house_state.position.y)^2
+        )
+        
+        if dist_to_house < INTERACT_RADIUS then
+            house_state.show_prompt = true
+            house_state.prompt_text = "[ E ] Enter Base"
+            return true, "enter"
+        end
+    end
+    
+    return false, nil
+end
+
 function kammi_house.check_interaction()
     if not house_state.placed or not house_state.position then
         return
@@ -180,29 +228,45 @@ function kammi_house.check_interaction()
         return
     end
     
-    local px, py = EntityGetTransform(ctx.my_player.entity)
+    local near, action = kammi_house.check_proximity_and_prompt()
     
-    if house_state.player_inside then
-        -- Player is inside, check if near exit point
-        local dist_to_interior = math.sqrt(
-            (px - house_state.interior_pos.x)^2 + 
-            (py - house_state.interior_pos.y)^2
-        )
-        
-        if dist_to_interior < INTERACT_RADIUS then
+    if near then
+        if action == "enter" then
+            kammi_house.enter_house()
+        elseif action == "exit" then
             kammi_house.exit_house()
         end
-    else
-        -- Player is outside, check if near house
-        local dist_to_house = math.sqrt(
-            (px - house_state.position.x)^2 + 
-            (py - house_state.position.y)^2
-        )
-        
-        if dist_to_house < INTERACT_RADIUS then
-            kammi_house.enter_house()
-        end
     end
+end
+
+function kammi_house.render_prompt()
+    if not house_state.show_prompt or house_state.prompt_text == "" then
+        return
+    end
+    
+    -- Create GUI if needed
+    if gui == nil then
+        gui = GuiCreate()
+    end
+    
+    GuiStartFrame(gui)
+    
+    local screen_w, screen_h = GuiGetScreenDimensions(gui)
+    local text = house_state.prompt_text
+    local text_w, text_h = GuiGetTextDimensions(gui, text)
+    
+    -- Position at bottom center of screen (like vanilla pickup prompts)
+    local x = (screen_w - text_w) / 2
+    local y = screen_h - 30
+    
+    -- Draw a semi-transparent background
+    GuiZSetForNextWidget(gui, -50)
+    GuiImageNinePiece(gui, 9000, x - 5, y - 3, text_w + 10, text_h + 6, 1, 
+        "data/ui_gfx/decorations/9piece0_gray.png", "data/ui_gfx/decorations/9piece0_gray.png")
+    
+    -- Draw the text
+    GuiZSetForNextWidget(gui, -51)
+    GuiText(gui, x, y, text)
 end
 
 function kammi_house.enter_house()
@@ -260,8 +324,14 @@ function kammi_house.on_world_update()
     -- Check if house has been placed
     kammi_house.check_for_placed_house()
     
-    -- Check for enter/exit interaction
+    -- Check proximity and update prompt state
+    kammi_house.check_proximity_and_prompt()
+    
+    -- Check for enter/exit interaction (E key)
     kammi_house.check_interaction()
+    
+    -- Render the interaction prompt if near house
+    kammi_house.render_prompt()
 end
 
 -- ============================================================================
