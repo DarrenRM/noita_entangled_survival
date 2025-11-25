@@ -28,7 +28,6 @@ local death_state = {
     is_dead = false,
     death_time = 0,
     death_location = nil,  -- {x, y}
-    items_dropped = false,
 }
 
 -- ============================================================================
@@ -69,10 +68,9 @@ function module.on_local_player_spawn(my_player)
 end
 
 -- ============================================================================
--- DEATH HANDLING
+-- DEATH HANDLING - Simple approach like Dead Isn't Dead
 -- ============================================================================
 
--- Override the death behavior for survival mode
 function module.handle_player_death(player_entity)
     if not EntityGetIsAlive(player_entity) then
         return false
@@ -106,53 +104,40 @@ function module.handle_player_death(player_entity)
     -- Spawn ragdoll for visual feedback
     LoadRagdoll("mods/quant.ew/files/system/player/tmp/" .. ctx.my_id .. "_ragdoll.txt", x, y)
     
-    -- Enter death state (wait for respawn)
+    -- Enter death state
     death_state.is_dead = true
     death_state.death_time = GameGetFrameNum()
     death_state.death_location = { x = x, y = y }
     death_state.last_seconds_left = nil
     
-    -- 1. Make Invulnerable & Restore HP
+    -- === SIMPLE DEATH HANDLING (like Dead Isn't Dead) ===
+    
+    -- 1. Restore HP to max and make invulnerable
     local damage_model = EntityGetFirstComponentIncludingDisabled(player_entity, "DamageModelComponent")
     if damage_model then
         local max_hp = ComponentGetValue2(damage_model, "max_hp")
-        ComponentSetValue2(damage_model, "hp", max_hp) -- Restore HP so they don't die while waiting
+        ComponentSetValue2(damage_model, "hp", max_hp)
         ComponentSetValue2(damage_model, "wait_for_kill_flag_on_death", true)
-        -- Disable damage model completely to prevent environmental damage
-        EntitySetComponentIsEnabled(player_entity, damage_model, false)
+        -- Give lots of invincibility frames
+        ComponentSetValue2(damage_model, "mInvincibilityFrames", 60 * 60) -- 60 seconds worth
     end
     
-    -- 2. Deselect active items (fixes stuck wands/potions)
-    local inventory2 = EntityGetFirstComponentIncludingDisabled(player_entity, "Inventory2Component")
-    if inventory2 then
-        ComponentSetValue2(inventory2, "mActiveItem", 0)
-        ComponentSetValue2(inventory2, "mActualActiveItem", 0)
-    end
-    
-    print("[Survival] Disabling components...")
-    
-    -- 3. Hide Sprites (Recursively)
-    set_sprite_visibility(player_entity, false)
-    
-    -- 4. Disable Controls
-    local all_controls = EntityGetComponentIncludingDisabled(player_entity, "ControlsComponent") or {}
-    for _, controls in ipairs(all_controls) do
+    -- 2. Disable controls so player can't move
+    local controls = EntityGetFirstComponentIncludingDisabled(player_entity, "ControlsComponent")
+    if controls then
         ComponentSetValue2(controls, "enabled", false)
     end
     
-    -- 5. Disable Interaction/Hitbox
-    local all_hitboxes = EntityGetComponentIncludingDisabled(player_entity, "HitboxComponent") or {}
-    for _, hitbox in ipairs(all_hitboxes) do
-        EntitySetComponentIsEnabled(player_entity, hitbox, false)
+    -- 3. Add blindness effect for visual feedback (like Dead Isn't Dead)
+    local blindness = GetGameEffectLoadTo(player_entity, "BLINDNESS", true)
+    if blindness then
+        ComponentSetValue2(blindness, "frames", RESPAWN_DELAY * 60 + 30)
     end
     
-    -- 6. Make enemies ignore player
-    local all_genomes = EntityGetComponentIncludingDisabled(player_entity, "GenomeDataComponent") or {}
-    for _, genome in ipairs(all_genomes) do
-        EntitySetComponentIsEnabled(player_entity, genome, false)
-    end
+    -- 4. Teleport player to death location immediately (they'll see their death spot)
+    EntitySetTransform(player_entity, x, y)
     
-    print("[Survival] Entered death state.")
+    print("[Survival] Entered death state - waiting " .. RESPAWN_DELAY .. " seconds")
     GamePrint("You died! Respawning in " .. RESPAWN_DELAY .. " seconds...")
     
     return true  -- We handled the death
@@ -164,57 +149,43 @@ function module.respawn_player()
         return
     end
     
-    print("[Survival] Re-enabling components...")
+    print("[Survival] Respawning player...")
     
-    -- 1. Re-enable Sprites (Recursively)
-    set_sprite_visibility(player_entity, true)
-    
-    -- 2. Re-enable Controls
-    local all_controls = EntityGetComponentIncludingDisabled(player_entity, "ControlsComponent") or {}
-    for _, controls in ipairs(all_controls) do
+    -- 1. Re-enable controls
+    local controls = EntityGetFirstComponentIncludingDisabled(player_entity, "ControlsComponent")
+    if controls then
         ComponentSetValue2(controls, "enabled", true)
     end
     
-    -- 3. Re-enable Hitbox
-    local all_hitboxes = EntityGetComponentIncludingDisabled(player_entity, "HitboxComponent") or {}
-    for _, hitbox in ipairs(all_hitboxes) do
-        EntitySetComponentIsEnabled(player_entity, hitbox, true)
-    end
-    
-    -- 4. Re-enable Genome
-    local all_genomes = EntityGetComponentIncludingDisabled(player_entity, "GenomeDataComponent") or {}
-    for _, genome in ipairs(all_genomes) do
-        EntitySetComponentIsEnabled(player_entity, genome, true)
-    end
-    
-    -- Reset velocity
-    local char_comp = EntityGetFirstComponentIncludingDisabled(player_entity, "CharacterDataComponent")
-    if char_comp then
-         ComponentSetValue2(char_comp, "mVelocity", 0, 0)
-    end
-    
-    -- Teleport to spawn point
+    -- 2. Teleport to spawn point
     EntitySetTransform(player_entity, survival_state.spawn_point.x, survival_state.spawn_point.y)
     
-    -- Restore health (50%) and re-enable damage model
-    local damage_model = EntityGetFirstComponentIncludingDisabled(player_entity, "DamageModelComponent")
-    if damage_model then
-        EntitySetComponentIsEnabled(player_entity, damage_model, true)
-        local max_hp = ComponentGetValue2(damage_model, "max_hp")
-        ComponentSetValue2(damage_model, "hp", max_hp * 0.5)
-        ComponentSetValue2(damage_model, "mInvincibilityFrames", 120) -- 2s spawn protection
+    -- 3. Reset velocity
+    local char_comp = EntityGetFirstComponentIncludingDisabled(player_entity, "CharacterDataComponent")
+    if char_comp then
+        ComponentSetValue2(char_comp, "mVelocity", 0, 0)
     end
     
-    -- Give starter wands and set active
+    -- 4. Set health to 50% and give brief spawn protection
+    local damage_model = EntityGetFirstComponentIncludingDisabled(player_entity, "DamageModelComponent")
+    if damage_model then
+        local max_hp = ComponentGetValue2(damage_model, "max_hp")
+        ComponentSetValue2(damage_model, "hp", max_hp * 0.5)
+        ComponentSetValue2(damage_model, "mInvincibilityFrames", 120) -- 2 seconds
+        -- Clear any fire/stains
+        ComponentSetValue2(damage_model, "mFireProbability", 0)
+        ComponentSetValue2(damage_model, "mFireFramesLeft", 0)
+        ComponentSetValue2(damage_model, "air_in_lungs", ComponentGetValue2(damage_model, "air_in_lungs_max"))
+    end
+    
+    -- 5. Give starter wands
     give_starter_loadout(player_entity)
     
-    -- Cleanup effects (stains, temp entities like crowns/mushrooms)
-    cleanup_player_entity(player_entity)
-    
-    -- Notify other players
+    -- 6. Notify other players
     rpc.player_respawned(ctx.my_id, survival_state.spawn_point.x, survival_state.spawn_point.y)
     
     GamePrint("You respawned at base! Your items are at death location.")
+    print("[Survival] Respawn complete")
     
     death_state.is_dead = false
 end
@@ -222,49 +193,6 @@ end
 -- ============================================================================
 -- HELPER FUNCTIONS
 -- ============================================================================
-
-function cleanup_player_entity(player_entity)
-    local children = EntityGetAllChildren(player_entity) or {}
-    for _, child in ipairs(children) do
-        -- Remove GameEffects and Lifetime components (temporary stuff)
-        if not EntityHasTag(child, "perk_entity") then
-            local com = EntityGetFirstComponentIncludingDisabled(child, "GameEffectComponent")
-            local comt = EntityGetFirstComponentIncludingDisabled(child, "LifetimeComponent")
-            if (com ~= nil and ComponentGetValue2(com, "frames") ~= -1) 
-               or (comt ~= nil and ComponentGetValue2(comt, "lifetime") ~= -1) 
-               or EntityHasTag(child, "projectile") 
-            then
-                EntityKill(child)
-            end
-        end
-    end
-    
-    -- Clear stains/fire
-    local damage_model = EntityGetFirstComponentIncludingDisabled(player_entity, "DamageModelComponent")
-    if damage_model then
-        ComponentSetValue2(damage_model, "mFireProbability", 0)
-        ComponentSetValue2(damage_model, "mFireFramesLeft", 0)
-        ComponentSetValue2(damage_model, "air_in_lungs", ComponentGetValue2(damage_model, "air_in_lungs_max"))
-    end
-end
-
-function set_sprite_visibility(entity, visible)
-    local sprites = EntityGetComponentIncludingDisabled(entity, "SpriteComponent") or {}
-    for _, sprite in ipairs(sprites) do
-        EntitySetComponentIsEnabled(entity, sprite, visible)
-        -- Force update?
-        if visible then EntityRefreshSprite(entity, sprite) end
-        
-        if not visible then
-             print("[Survival] Hidden sprite on: " .. tostring(EntityGetName(entity)) .. " (" .. tostring(entity) .. ")")
-        end
-    end
-    
-    local children = EntityGetAllChildren(entity) or {}
-    for _, child in ipairs(children) do
-        set_sprite_visibility(child, visible)
-    end
-end
 
 function drop_wands_at_location(player_entity, x, y)
     local children = EntityGetAllChildren(player_entity) or {}
@@ -275,7 +203,7 @@ function drop_wands_at_location(player_entity, x, y)
             local offset = 0
             
             for _, item in ipairs(items) do
-                -- Check if it's a wand
+                -- Check if it's a wand (has AbilityComponent with use_gun_script)
                 local ability = EntityGetFirstComponentIncludingDisabled(item, "AbilityComponent")
                 if ability and ComponentGetValue2(ability, "use_gun_script") then
                     -- Remove from inventory
@@ -285,21 +213,13 @@ function drop_wands_at_location(player_entity, x, y)
                     local drop_x = x + (offset - 1) * 20
                     EntitySetTransform(item, drop_x, y - 10)
                     
-                    -- Enable in world (Standard tags)
+                    -- Enable in world
                     EntitySetComponentsWithTagEnabled(item, "enabled_in_world", true)
                     EntitySetComponentsWithTagEnabled(item, "enabled_in_hand", false)
                     EntitySetComponentsWithTagEnabled(item, "enabled_in_inventory", false)
                     
-                    -- Explicitly enable physics and sprites (fix for invisible wands)
-                    local physics = EntityGetFirstComponentIncludingDisabled(item, "PhysicsBodyComponent")
-                    if physics then EntitySetComponentIsEnabled(item, physics, true) end
-                    
-                    local sprites = EntityGetComponentIncludingDisabled(item, "SpriteComponent") or {}
-                    for _, sprite in ipairs(sprites) do
-                        EntitySetComponentIsEnabled(item, sprite, true)
-                    end
-                    
                     offset = offset + 1
+                    print("[Survival] Dropped wand at " .. drop_x .. ", " .. (y - 10))
                 end
             end
             break
@@ -323,6 +243,8 @@ end
 
 function give_starter_loadout(player_entity)
     local x, y = EntityGetTransform(player_entity)
+    
+    -- Use the same wands as vanilla game start
     local wands = {
         "data/entities/items/starting_wand_rng.xml",
         "data/entities/items/starting_bomb_wand_rng.xml"
@@ -330,6 +252,7 @@ function give_starter_loadout(player_entity)
     
     local first_wand = nil
     
+    -- Find inventory_quick
     local children = EntityGetAllChildren(player_entity) or {}
     local inventory_quick = nil
     for _, child in ipairs(children) do
@@ -340,8 +263,7 @@ function give_starter_loadout(player_entity)
     end
     
     if inventory_quick then
-        -- Find next available slot
-        local next_slot = 0
+        -- Find which slots are already used
         local items = EntityGetAllChildren(inventory_quick) or {}
         local used_slots = {}
         for _, item in ipairs(items) do
@@ -352,12 +274,14 @@ function give_starter_loadout(player_entity)
             end
         end
         
+        -- Add wands to free slots
+        local next_slot = 0
         for i, wand_path in ipairs(wands) do
             local wand = EntityLoad(wand_path, x, y)
             if wand and wand ~= 0 then
                 EntityAddChild(inventory_quick, wand)
                 
-                -- Find free slot
+                -- Find next free slot
                 while used_slots[next_slot] do
                     next_slot = next_slot + 1
                 end
@@ -369,11 +293,13 @@ function give_starter_loadout(player_entity)
                     used_slots[next_slot] = true
                 end
                 
+                -- Set correct visibility tags
                 EntitySetComponentsWithTagEnabled(wand, "enabled_in_world", false)
                 EntitySetComponentsWithTagEnabled(wand, "enabled_in_hand", false)
                 EntitySetComponentsWithTagEnabled(wand, "enabled_in_inventory", true)
                 
                 if i == 1 then first_wand = wand end
+                print("[Survival] Gave wand: " .. wand_path)
             end
         end
     end
@@ -436,8 +362,8 @@ function module.on_world_update()
                 death_state.last_seconds_left = seconds_left
             end
             
-            -- Keep player position at death location (prevent falling endlessly if physics glitch)
-            if death_state.death_location then
+            -- Keep player at death location during countdown
+            if death_state.death_location and ctx.my_player.entity then
                 EntitySetTransform(ctx.my_player.entity, death_state.death_location.x, death_state.death_location.y)
             end
             
@@ -463,7 +389,6 @@ function module.on_world_update()
     end
     
     -- Check for interaction key (E) near chests/dropped backpacks
-    -- Note: Kammi house entry/exit is handled in kammi_house.on_world_update
     local interact_key = 18  -- E key
     
     if InputIsKeyJustDown(interact_key) then
@@ -584,4 +509,3 @@ util.add_cross_call("survival_place_house", function(x, y)
 end)
 
 return module
-
