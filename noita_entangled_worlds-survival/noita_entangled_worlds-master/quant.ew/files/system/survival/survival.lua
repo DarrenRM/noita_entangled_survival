@@ -122,24 +122,31 @@ function module.handle_player_death(player_entity)
         EntitySetComponentIsEnabled(player_entity, damage_model, false)
     end
     
+    -- 2. Deselect active items (fixes stuck wands/potions)
+    local inventory2 = EntityGetFirstComponentIncludingDisabled(player_entity, "Inventory2Component")
+    if inventory2 then
+        ComponentSetValue2(inventory2, "mActiveItem", 0)
+        ComponentSetValue2(inventory2, "mActualActiveItem", 0)
+    end
+    
     print("[Survival] Disabling components...")
     
-    -- 2. Hide Sprites (Recursively)
+    -- 3. Hide Sprites (Recursively)
     set_sprite_visibility(player_entity, false)
     
-    -- 3. Disable Controls
+    -- 4. Disable Controls
     local all_controls = EntityGetComponentIncludingDisabled(player_entity, "ControlsComponent") or {}
     for _, controls in ipairs(all_controls) do
         ComponentSetValue2(controls, "enabled", false)
     end
     
-    -- 4. Disable Interaction/Hitbox
+    -- 5. Disable Interaction/Hitbox
     local all_hitboxes = EntityGetComponentIncludingDisabled(player_entity, "HitboxComponent") or {}
     for _, hitbox in ipairs(all_hitboxes) do
         EntitySetComponentIsEnabled(player_entity, hitbox, false)
     end
     
-    -- 5. Make enemies ignore player
+    -- 6. Make enemies ignore player
     local all_genomes = EntityGetComponentIncludingDisabled(player_entity, "GenomeDataComponent") or {}
     for _, genome in ipairs(all_genomes) do
         EntitySetComponentIsEnabled(player_entity, genome, false)

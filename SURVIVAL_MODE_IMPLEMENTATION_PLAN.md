@@ -383,23 +383,35 @@ survival_handle_death() called (hooks into local_health.lua)
     ↓
 1. Check if Survival Mode is enabled
 2. Spawn ragdoll at death location (visual death)
-3. Enter "Dead State":
-   - Make player invisible (hide sprites)
-   - Make player invulnerable (DamageModel protected)
-   - Disable controls and collision
-   - Restore HP to max (to prevent engine killing)
+3. Enter "Dead State" (Invulnerability & Invisibility):
+   - Restore HP to max (prevents engine death)
+   - Disable DamageModelComponent (stops all damage)
+   - Recursively disable all SpriteComponents (hides player + hats/capes)
+   - Disable ControlsComponent, HitboxComponent, GenomeDataComponent
+   - Reset velocity to 0
 4. Create dropped backpack with spells
-5. Drop wands on ground
+5. Drop wands on ground (explicitly enable Physics/Sprites)
 6. Display "Respawning in 5s..." countdown
 7. Wait 5 seconds
     ↓
 Respawn:
 1. Teleport to Kammi house
-2. Restore visuals and controls
-3. Set HP to 50%
+2. Restore state:
+   - Recursively enable all SpriteComponents
+   - Iterate and enable all Controls/Hitbox/Genome components
+   - Re-enable DamageModelComponent
+3. Set HP to 50% (and short invulnerability buffer)
 4. Give starter wand
 5. Sync across network
 ```
+
+### Modifications to `local_health.lua`
+
+To ensure complete separation of concerns and prevent the default "ghost" logic from running:
+
+1.  **Hook Entry**: Checked `ctx.proxy_opt.survival_mode` at the start of `player_died`.
+2.  **Ghost Bypass**: Forced an immediate `return` if survival mode is active, ensuring the code that loads `poly_effect.xml` (ghost transformation) is unreachable.
+3.  **Game Over Disable**: Wrapped the multiplayer Game Over trigger in `if not survival_mode`, allowing the game to continue while the player waits for respawn.
 
 ### Dropped Backpack Entity
 
