@@ -153,10 +153,7 @@ function kammi_house.register_house(x, y, entity)
     EntityAddTag(entity, "survival_house")
     
     -- Notify the survival system
-    local notify_fn = CrossCall("survival_house_placed")
-    if notify_fn then
-        notify_fn(x, y)
-    end
+    CrossCall("survival_house_placed", x, y)
     
     -- Sync to network
     rpc.house_registered(x, y)
