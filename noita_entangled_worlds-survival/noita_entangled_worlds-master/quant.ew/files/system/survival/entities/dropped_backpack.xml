@@ -1,15 +1,15 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- Dropped Backpack Entity - Spawned when player dies, contains their spells -->
-<!-- Based on the game's chest_random.xml structure -->
+<!-- Made fire/damage immune like the game's physics_die.xml -->
 <Entity 
     name="survival_dropped_backpack"
-    tags="survival_dropped_backpack,teleportable_NOT,item_physics">
+    tags="survival_dropped_backpack,teleportable_NOT,item_physics,hittable">
     
     <UIInfoComponent
         name="Dropped Backpack"
     />
     
-    <!-- Use chest_random sprite (a single chest image) -->
+    <!-- Use chest_random sprite -->
     <SpriteComponent
         _tags="enabled_in_world"
         image_file="data/buildings_gfx/chest_random.png"
@@ -36,8 +36,47 @@
         body_id="1"
         centered="1"
         image_file="data/buildings_gfx/chest_random.png"
-        material="wood_prop"
+        material="rock_box2d_hard"
     />
+    
+    <HitboxComponent
+        _tags="enabled_in_world"
+        aabb_min_x="-10" 
+        aabb_max_x="10" 
+        aabb_min_y="-10" 
+        aabb_max_y="10"
+    />
+    
+    <!-- Damage model - immune to fire and most damage -->
+    <DamageModelComponent
+        _tags="enabled_in_world"
+        air_needed="0" 
+        blood_material="" 
+        drop_items_on_death="0" 
+        falling_damages="0" 
+        fire_probability_of_ignition="0" 
+        critical_damage_resistance="1"
+        hp="9999" 
+        is_on_fire="0" 
+        materials_create_messages="0" 
+        materials_damage="0" 
+        ragdoll_filenames_file="" 
+        ragdoll_material=""
+        invincibility_frames="40"
+        ui_report_damage="0"
+    >
+        <damage_multipliers
+            melee="0.0"
+            projectile="0.0"
+            explosion="0.0"
+            fire="0.0"
+            ice="0.0"
+            electricity="0.0"
+            drill="0.0"
+            slice="0.0"
+            radioactive="0.0"
+        />
+    </DamageModelComponent>
     
     <InteractableComponent
         name="survival_dropped_backpack"

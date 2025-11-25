@@ -148,17 +148,24 @@ function kammi_house.register_house(x, y, entity)
     house_state.position = { x = x, y = y }
     
     -- Set teleport positions relative to house
+    -- Interior is inside the house (center, slightly above ground)
     house_state.interior_pos = { 
         x = x + INTERIOR_OFFSET_X, 
         y = y + INTERIOR_OFFSET_Y 
     }
+    -- Exterior is outside the house entrance (to the right)
     house_state.exterior_pos = { 
         x = x + EXTERIOR_OFFSET_X, 
         y = y + EXTERIOR_OFFSET_Y 
     }
     
-    -- Add our survival tag
-    EntityAddTag(entity, "survival_house")
+    print("[Survival] Interior pos: " .. house_state.interior_pos.x .. ", " .. house_state.interior_pos.y)
+    print("[Survival] Exterior pos: " .. house_state.exterior_pos.x .. ", " .. house_state.exterior_pos.y)
+    
+    -- Add our survival tag (if entity exists)
+    if entity and entity ~= 0 then
+        EntityAddTag(entity, "survival_house")
+    end
     
     -- Notify the survival system
     CrossCall("survival_house_placed", x, y)
@@ -278,10 +285,27 @@ function kammi_house.render_prompt()
 end
 
 function kammi_house.enter_house()
-    if not house_state.interior_pos then return end
+    if not house_state.interior_pos then 
+        print("[Survival] ERROR: No interior position set!")
+        return 
+    end
     
     local player = ctx.my_player.entity
+    if not player or player == 0 then
+        print("[Survival] ERROR: No player entity!")
+        return
+    end
+    
+    local old_x, old_y = EntityGetTransform(player)
+    print("[Survival] Teleporting player from " .. old_x .. ", " .. old_y .. " to " .. house_state.interior_pos.x .. ", " .. house_state.interior_pos.y)
+    
     EntitySetTransform(player, house_state.interior_pos.x, house_state.interior_pos.y)
+    
+    -- Reset velocity so player doesn't continue moving
+    local char_data = EntityGetFirstComponentIncludingDisabled(player, "CharacterDataComponent")
+    if char_data then
+        ComponentSetValue2(char_data, "mVelocity", 0, 0)
+    end
     
     house_state.player_inside = true
     
@@ -292,10 +316,27 @@ function kammi_house.enter_house()
 end
 
 function kammi_house.exit_house()
-    if not house_state.exterior_pos then return end
+    if not house_state.exterior_pos then 
+        print("[Survival] ERROR: No exterior position set!")
+        return 
+    end
     
     local player = ctx.my_player.entity
+    if not player or player == 0 then
+        print("[Survival] ERROR: No player entity!")
+        return
+    end
+    
+    local old_x, old_y = EntityGetTransform(player)
+    print("[Survival] Teleporting player from " .. old_x .. ", " .. old_y .. " to " .. house_state.exterior_pos.x .. ", " .. house_state.exterior_pos.y)
+    
     EntitySetTransform(player, house_state.exterior_pos.x, house_state.exterior_pos.y)
+    
+    -- Reset velocity so player doesn't continue moving
+    local char_data = EntityGetFirstComponentIncludingDisabled(player, "CharacterDataComponent")
+    if char_data then
+        ComponentSetValue2(char_data, "mVelocity", 0, 0)
+    end
     
     house_state.player_inside = false
     
