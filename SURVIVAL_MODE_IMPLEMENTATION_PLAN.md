@@ -4,21 +4,31 @@
 
 ### ✅ Completed
 - [x] **Proxy Launcher** - Survival Mode checkbox added to settings UI
-- [x] **Proxy Build** - Successfully compiling at version 1.6.2
+- [x] **Proxy Build** - Successfully compiling from v1.6.2 tagged release
+- [x] **ewext.dll Build** - 32-bit build working, matches proxy
 - [x] **Lua System Structure** - `survival.lua` and sub-modules created
 - [x] **init.lua Integration** - Conditional loading of survival system
 - [x] **Entity XMLs** - Dropped backpack, storage chest, chest item definitions
-- [x] **Development Environment** - Rust, CMake, short paths configured
+- [x] **Development Environment** - Rust, CMake, 32-bit target configured
+- [x] **Kammi Entity** - Found correct path: `data/entities/items/pickup/safe_haven.xml`
+- [x] **Kammi Spawning** - Player spawns with Kammi item in inventory
 
 ### 🔄 In Progress
-- [ ] **Testing** - Verify survival system loads without errors
-- [ ] **Kammi House** - Placement and teleport functionality
+- [ ] **Testing** - Verify full gameplay loop works
+- [ ] **Kammi House** - Placement detection and teleport functionality
 - [ ] **Dropped Backpack** - Death handling and UI
 - [ ] **Storage Chest** - Placement and shared inventory UI
 
 ### 📋 Not Started
+- [ ] **Indestructible Walls** - Use `rock_magic_gate` or custom material
 - [ ] **Network Sync** - RPC for multiplayer state sharing
 - [ ] **Polish** - Sprites, sounds, balance
+
+### Key Discoveries
+- **Kammi = safe_haven**: The Kammi item is `data/entities/items/pickup/safe_haven.xml` in game files
+- **Must use tagged release**: Master branch code differs from releases; use `v1.6.2` tag
+- **ewext + proxy must match**: Both built from same source to avoid protocol errors
+- **steam_api64.dll matters**: Must use the DLL from the same release
 
 ---
 

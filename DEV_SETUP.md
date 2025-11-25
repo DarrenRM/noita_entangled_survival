@@ -347,6 +347,26 @@ ewext/ ─────┐
 noita-proxy/ ┘
 ```
 
+### IMPORTANT: Use Tagged Release Source, Not Master Branch!
+
+The master branch may have different code than the released versions. **Always download source from a release tag:**
+
+```powershell
+# Download v1.6.2 source (or whatever version matches your needs)
+$version = "1.6.2"
+Invoke-WebRequest -Uri "https://github.com/IntQuant/noita_entangled_worlds/archive/refs/tags/v$version.zip" -OutFile "D:\ew_v$version.zip"
+Expand-Archive -Path "D:\ew_v$version.zip" -DestinationPath "D:\" -Force
+# Source will be at: D:\noita_entangled_worlds-1.6.2\
+```
+
+### steam_api64.dll Must Also Match
+
+The proxy requires a specific version of `steam_api64.dll`. Always copy it from the same source:
+
+```powershell
+Copy-Item "D:\noita_entangled_worlds-1.6.2\redist\steam_api64.dll" "C:\Users\$env:USERNAME\Documents\Noita-Multiplayer\" -Force
+```
+
 ---
 
 ### Quick Build (Lua changes only)
@@ -419,15 +439,18 @@ version = "1.6.2"  # Must match an existing GitHub release!
 **Build BOTH from the same source to avoid protocol mismatches:**
 
 ```powershell
+# Set CMake policy (required for audio dependencies)
+$env:CMAKE_POLICY_VERSION_MINIMUM = "3.5"
+
 # 1. Build ewext.dll (32-bit, runs inside Noita)
-cd D:\ew\ewext
+cd D:\noita_entangled_worlds-1.6.2\ewext
 cargo build --release --target i686-pc-windows-msvc
-# Output: D:\ew\ewext\target\i686-pc-windows-msvc\release\ewext.dll
+# Output: D:\noita_entangled_worlds-1.6.2\ewext\target\i686-pc-windows-msvc\release\ewext.dll
 
 # 2. Build noita-proxy.exe (64-bit, launcher)
-cd D:\ew\noita-proxy
+cd D:\noita_entangled_worlds-1.6.2\noita-proxy
 cargo build --release
-# Output: D:\ew\noita-proxy\target\release\noita-proxy.exe
+# Output: D:\noita_entangled_worlds-1.6.2\noita-proxy\target\release\noita-proxy.exe
 ```
 
 #### Troubleshooting Build Issues
@@ -463,21 +486,38 @@ cargo build --release
 
 ### Deploying the Build
 
-After building, you need to deploy both components:
+After building, you need to deploy all components:
 
 ```powershell
+$srcPath = "D:\noita_entangled_worlds-1.6.2"
+$noitaPath = "F:\SteamLibrary\steamapps\common\Noita"
+$proxyPath = "C:\Users\$env:USERNAME\Documents\Noita-Multiplayer"
+
 # 1. Copy ewext.dll to the mod folder (CRITICAL - must match proxy!)
-Copy-Item -Force "D:\ew\ewext\target\i686-pc-windows-msvc\release\ewext.dll" "F:\SteamLibrary\steamapps\common\Noita\mods\quant.ew\ewext.dll"
+Copy-Item -Force "$srcPath\ewext\target\i686-pc-windows-msvc\release\ewext.dll" "$noitaPath\mods\quant.ew\ewext.dll"
 
 # 2. Copy the proxy exe (close proxy first!)
-Copy-Item -Force "D:\ew\noita-proxy\target\release\noita-proxy.exe" "C:\Users\$env:USERNAME\Documents\Noita-Multiplayer\noita_proxy.exe"
+Copy-Item -Force "$srcPath\noita-proxy\target\release\noita-proxy.exe" "$proxyPath\noita_proxy.exe"
 
 # 3. Copy the Steam API DLL (required!)
-Copy-Item -Force "D:\ew\redist\steam_api64.dll" "C:\Users\$env:USERNAME\Documents\Noita-Multiplayer\"
+Copy-Item -Force "$srcPath\redist\steam_api64.dll" "$proxyPath\"
 
 # 4. Create version file (MUST match Cargo.toml version!)
-'return "1.6.2"' | Out-File -FilePath "F:\SteamLibrary\steamapps\common\Noita\mods\quant.ew\files\version.lua" -Encoding ASCII -NoNewline
+'return "1.6.2"' | Out-File -FilePath "$noitaPath\mods\quant.ew\files\version.lua" -Encoding ASCII -NoNewline
 ```
+
+### Complete Workflow Summary
+
+1. **Download v1.6.2 source** from GitHub releases (not master branch)
+2. **Apply your Rust changes** (e.g., survival_mode setting in lib.rs and net.rs)
+3. **Build ewext.dll** with `cargo build --release --target i686-pc-windows-msvc`
+4. **Build noita-proxy.exe** with `cargo build --release`
+5. **Deploy ewext.dll** to `Noita\mods\quant.ew\`
+6. **Deploy noita-proxy.exe** to `Noita-Multiplayer\`
+7. **Deploy steam_api64.dll** to `Noita-Multiplayer\`
+8. **Copy survival Lua files** to `Noita\mods\quant.ew\files\system\survival\`
+9. **Update init.lua** to load survival system when enabled
+10. **Test!**
 
 #### One-Liner Deploy Script
 
