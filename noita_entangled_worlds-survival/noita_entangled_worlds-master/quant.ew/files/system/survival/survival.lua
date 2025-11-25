@@ -112,22 +112,42 @@ function module.handle_player_death(player_entity)
     death_state.death_location = { x = x, y = y }
     death_state.last_seconds_left = nil
     
-    -- Hide player and disable controls
-    EntitySetComponentsWithTagEnabled(player_entity, "enabled_in_world", false)
-    EntitySetComponentsWithTagEnabled(player_entity, "enabled_in_hand", false)
-    EntitySetComponentsWithTagEnabled(player_entity, "enabled_in_inventory", false)
-    
-    local controls = EntityGetFirstComponentIncludingDisabled(player_entity, "ControlsComponent")
-    if controls then
-        ComponentSetValue2(controls, "enabled", false)
-    end
-    
-    -- Keep player alive but hidden
+    -- 1. Make Invulnerable & Restore HP
     local damage_model = EntityGetFirstComponentIncludingDisabled(player_entity, "DamageModelComponent")
     if damage_model then
         local max_hp = ComponentGetValue2(damage_model, "max_hp")
         ComponentSetValue2(damage_model, "hp", max_hp) -- Restore HP so they don't die while waiting
         ComponentSetValue2(damage_model, "wait_for_kill_flag_on_death", true)
+        ComponentSetValue2(damage_model, "mInvincibilityFrames", 600) -- 10s invincibility
+        
+        -- Disable taking damage completely
+        -- We rely on mInvincibilityFrames mostly, but let's also clear any fire/stains
+        EntityRemoveStainStatusEffect(player_entity, "FIRE", 10000)
+        ComponentSetValue2(damage_model, "mFireFramesLeft", 0)
+    end
+    
+    -- 2. Hide Sprites
+    local sprites = EntityGetComponentIncludingDisabled(player_entity, "SpriteComponent") or {}
+    for _, sprite in ipairs(sprites) do
+        EntitySetComponentIsEnabled(player_entity, sprite, false)
+    end
+    
+    -- 3. Disable Controls
+    local controls = EntityGetFirstComponentIncludingDisabled(player_entity, "ControlsComponent")
+    if controls then
+        ComponentSetValue2(controls, "enabled", false)
+    end
+    
+    -- 4. Disable Interaction/Hitbox
+    local hitbox = EntityGetFirstComponentIncludingDisabled(player_entity, "HitboxComponent")
+    if hitbox then
+        EntitySetComponentIsEnabled(player_entity, hitbox, false)
+    end
+    
+    -- 5. Make enemies ignore player
+    local genome = EntityGetFirstComponentIncludingDisabled(player_entity, "GenomeDataComponent")
+    if genome then
+        EntitySetComponentIsEnabled(player_entity, genome, false)
     end
     
     GamePrint("You died! Respawning in " .. RESPAWN_DELAY .. " seconds...")
@@ -141,24 +161,39 @@ function module.respawn_player()
         return
     end
     
-    -- Re-enable player
-    EntitySetComponentsWithTagEnabled(player_entity, "enabled_in_world", true)
-    EntitySetComponentsWithTagEnabled(player_entity, "enabled_in_hand", true)
-    EntitySetComponentsWithTagEnabled(player_entity, "enabled_in_inventory", true)
+    -- 1. Re-enable Sprites
+    local sprites = EntityGetComponentIncludingDisabled(player_entity, "SpriteComponent") or {}
+    for _, sprite in ipairs(sprites) do
+        EntitySetComponentIsEnabled(player_entity, sprite, true)
+    end
     
+    -- 2. Re-enable Controls
     local controls = EntityGetFirstComponentIncludingDisabled(player_entity, "ControlsComponent")
     if controls then
         ComponentSetValue2(controls, "enabled", true)
     end
     
+    -- 3. Re-enable Hitbox
+    local hitbox = EntityGetFirstComponentIncludingDisabled(player_entity, "HitboxComponent")
+    if hitbox then
+        EntitySetComponentIsEnabled(player_entity, hitbox, true)
+    end
+    
+    -- 4. Re-enable Genome
+    local genome = EntityGetFirstComponentIncludingDisabled(player_entity, "GenomeDataComponent")
+    if genome then
+        EntitySetComponentIsEnabled(player_entity, genome, true)
+    end
+    
     -- Teleport to spawn point
     EntitySetTransform(player_entity, survival_state.spawn_point.x, survival_state.spawn_point.y)
     
-    -- Restore health (50%)
+    -- Restore health (50%) and remove invincibility
     local damage_model = EntityGetFirstComponentIncludingDisabled(player_entity, "DamageModelComponent")
     if damage_model then
         local max_hp = ComponentGetValue2(damage_model, "max_hp")
         ComponentSetValue2(damage_model, "hp", max_hp * 0.5)
+        ComponentSetValue2(damage_model, "mInvincibilityFrames", 120) -- 2s spawn protection
     end
     
     -- Give starter wand
