@@ -302,6 +302,9 @@ Install Rust from https://rustup.rs/
 # Verify installation:
 rustc --version
 cargo --version
+
+# Add 32-bit target for ewext.dll (required!)
+rustup target add i686-pc-windows-msvc
 ```
 
 #### 2. CMake
@@ -320,8 +323,28 @@ Windows has path length limits that break the build. **Clone/copy the project to
 # BAD: D:\Code\noita-survival\noita_entangled_worlds-survival\noita_entangled_worlds-master\noita-proxy
 # GOOD: D:\ew\noita-proxy
 
-# Copy to short path:
-xcopy /E /I "D:\Code\noita-survival\noita_entangled_worlds-survival\noita_entangled_worlds-master" "D:\ew"
+# Copy EVERYTHING to short path (ewext, shared, noita_api, noita-proxy):
+xcopy /E /I "D:\Code\noita-survival\noita_entangled_worlds-survival\noita_entangled_worlds-master\ewext" "D:\ew\ewext"
+xcopy /E /I "D:\Code\noita-survival\noita_entangled_worlds-survival\noita_entangled_worlds-master\shared" "D:\ew\shared"
+xcopy /E /I "D:\Code\noita-survival\noita_entangled_worlds-survival\noita_entangled_worlds-master\noita_api" "D:\ew\noita_api"
+xcopy /E /I "D:\Code\noita-survival\noita_entangled_worlds-survival\noita_entangled_worlds-master\noita-proxy" "D:\ew\noita-proxy"
+```
+
+### Critical: ewext.dll and noita-proxy.exe MUST Match!
+
+The mod has two Rust components that **MUST be built from the same source code**:
+
+| Component | Target | Purpose |
+|-----------|--------|---------|
+| `ewext.dll` | 32-bit (`i686-pc-windows-msvc`) | Runs inside Noita (injected via NoitaPatcher) |
+| `noita-proxy.exe` | 64-bit (`x86_64-pc-windows-msvc`) | Launcher/lobby application |
+
+Both depend on the `shared/` crate which defines the message serialization format. **If they're built from different commits, you'll get "Failed to decode message body" errors and the connection will drop.**
+
+```
+ewext/ ─────┐
+            ├──► shared/  (message format)
+noita-proxy/ ┘
 ```
 
 ---
@@ -372,7 +395,7 @@ These files come from the official release and should not be replaced:
 
 ---
 
-### Full Build (Rust Proxy)
+### Full Build (Both Rust Components)
 
 #### Version Compatibility (CRITICAL!)
 
@@ -393,13 +416,17 @@ version = "1.6.2"  # Must match an existing GitHub release!
 
 #### Build Commands
 
+**Build BOTH from the same source to avoid protocol mismatches:**
+
 ```powershell
-# Navigate to short path
+# 1. Build ewext.dll (32-bit, runs inside Noita)
+cd D:\ew\ewext
+cargo build --release --target i686-pc-windows-msvc
+# Output: D:\ew\ewext\target\i686-pc-windows-msvc\release\ewext.dll
+
+# 2. Build noita-proxy.exe (64-bit, launcher)
 cd D:\ew\noita-proxy
-
-# Build release (takes 2-5 minutes first time)
 cargo build --release
-
 # Output: D:\ew\noita-proxy\target\release\noita-proxy.exe
 ```
 
@@ -436,17 +463,17 @@ cargo build --release
 
 ### Deploying the Build
 
-After building, you need to deploy both the exe and the mod:
+After building, you need to deploy both components:
 
 ```powershell
-# 1. Copy the proxy exe
+# 1. Copy ewext.dll to the mod folder (CRITICAL - must match proxy!)
+Copy-Item -Force "D:\ew\ewext\target\i686-pc-windows-msvc\release\ewext.dll" "F:\SteamLibrary\steamapps\common\Noita\mods\quant.ew\ewext.dll"
+
+# 2. Copy the proxy exe (close proxy first!)
 Copy-Item -Force "D:\ew\noita-proxy\target\release\noita-proxy.exe" "C:\Users\$env:USERNAME\Documents\Noita-Multiplayer\noita_proxy.exe"
 
-# 2. Copy the Steam API DLL (required!)
+# 3. Copy the Steam API DLL (required!)
 Copy-Item -Force "D:\ew\redist\steam_api64.dll" "C:\Users\$env:USERNAME\Documents\Noita-Multiplayer\"
-
-# 3. Copy the mod to Noita
-xcopy /E /I /Y "D:\ew\quant.ew" "F:\SteamLibrary\steamapps\common\Noita\mods\quant.ew"
 
 # 4. Create version file (MUST match Cargo.toml version!)
 'return "1.6.2"' | Out-File -FilePath "F:\SteamLibrary\steamapps\common\Noita\mods\quant.ew\files\version.lua" -Encoding ASCII -NoNewline

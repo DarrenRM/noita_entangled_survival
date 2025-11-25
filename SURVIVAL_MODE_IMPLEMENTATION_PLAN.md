@@ -26,7 +26,7 @@
 
 This document outlines the comprehensive plan for adding a "Survival Mode" to the Noita Entangled Worlds multiplayer mod. The survival mode transforms the roguelike multiplayer experience into a persistent survival game with:
 
-1. **Kammi House** - An indestructible base with teleport entry/exit
+1. **Kammi House** (called `safe_haven` in game files) - An indestructible base with teleport entry/exit
 2. **Dropped Backpack System** - Drop items on death, respawn at base
 3. **Placeable Storage Chests** - Shared spell storage for teams
 4. **Launcher Integration** - Toggle survival mode in proxy settings
@@ -162,7 +162,7 @@ We leverage existing Noita game assets (found in `data/` folder, documented in n
 |-------|------|-------|
 | Stash | `data/buildings_gfx/stash.png` | Dropped backpack sprite |
 | Chest | `data/buildings_gfx/chest_random.png` | Storage chest sprite |
-| Kammi | `data/entities/items/pickup/yourshop/yourshop_yourkammi.xml` | House item (from game) |
+| Kammi | `data/entities/items/pickup/safe_haven.xml` | House item (called "safe_haven" in code) |
 
 **Resource:** [NathanSnail/noitadata](https://github.com/NathanSnail/noitadata) - Game data files including sprites
 
@@ -176,6 +176,74 @@ if ctx.proxy_opt.survival_mode then
     ctx.load_system("survival")
 end
 ```
+
+---
+
+## Understanding PixelSceneComponent and Materials
+
+The Kammi house (and similar structures) use **PixelSceneComponent** which loads a PNG image and converts pixel colors to in-game materials.
+
+### How PixelSceneComponent Works
+
+```xml
+<PixelSceneComponent
+    pixel_scene="data/biome_impl/safe_haven.png"           <!-- Material layout -->
+    pixel_scene_visual="data/biome_impl/safe_haven_visual.png"  <!-- Visual texture -->
+    pixel_scene_background="data/biome_impl/safe_haven_background.png"  <!-- Background -->
+    offset_x="-80"
+    offset_y="-60"
+/>
+```
+
+- **pixel_scene** (materials PNG): Each pixel color maps to a material via `wang_color`
+- **pixel_scene_visual**: Decorative overlay texture
+- **pixel_scene_background**: Background layer
+
+### Making Structures Indestructible
+
+**Option 1: Use existing indestructible materials**
+
+Change the pixel colors in your materials PNG to match high-HP materials:
+
+| Material | wang_color (ARGB) | HP | Notes |
+|----------|-------------------|-----|-------|
+| `rock_magic_gate` | `ffab3344` | 400,000 | Highest HP in game |
+| `rock_hard` | `ff003344` | 200,000 | Very durable |
+| `templebrickdark_static` | `ff5B5047` | 200,000 | Temple walls |
+| `steel_static` | `ff404041` | 100,000 | Metal |
+| `templebrick_static` | `ff786C42` | 100,000 | Standard temple |
+
+**Option 2: Create custom indestructible material**
+
+Use `ModMaterialsFileAdd()` to append a custom material:
+
+```lua
+-- In init.lua or survival.lua
+ModMaterialsFileAdd("mods/quant.ew/files/system/survival/materials_survival.xml")
+```
+
+```xml
+<!-- materials_survival.xml -->
+<Materials>
+  <CellDataChild
+    _parent="templebrick_static"
+    _inherit_reactions="1"
+    name="survival_wall"
+    wang_color="ffFF00FF"
+    hp="999999999"
+    durability="100"
+    tags="[static],[solid],[indestructible]"
+  >
+    <Graphics texture_file="data/materials_gfx/templebrick.png" color="ffFF00FF"/>
+  </CellDataChild>
+</Materials>
+```
+
+Then use `ffFF00FF` (magenta) in your materials PNG for indestructible walls.
+
+**Option 3: Modify safe_haven.png directly**
+
+Copy `data/biome_impl/safe_haven.png`, edit the wall pixels to use `rock_magic_gate` color (`#ab3344`), and load the modified version.
 
 ---
 
@@ -193,8 +261,8 @@ end
 ### Using the Game's Kammi Item
 
 Instead of creating a custom house, we leverage the game's existing Kammi item:
-- Path: `data/entities/items/pickup/yourshop/yourshop_yourkammi.xml`
-- When thrown, Kammi spawns a complete building structure
+- Path: `data/entities/items/pickup/safe_haven.xml` (Kammi = "safe_haven" in code)
+- When thrown, Kammi spawns a complete building structure via `safe_haven_building.xml`
 - We detect when this happens and register the house position
 
 ### Entry/Exit System

@@ -31,9 +31,9 @@ local EXTERIOR_OFFSET_Y = 0
 function kammi_house.give_to_player(player_entity)
     local x, y = EntityGetTransform(player_entity)
     
-    -- Load the actual Kammi item from the game
-    -- The game's Kammi is at: data/entities/items/pickup/yourshop/yourshop_yourkammi.xml
-    local kammi = EntityLoad("data/entities/items/pickup/yourshop/yourshop_yourkammi.xml", x, y)
+    -- Load the actual Kammi item from the game (called "safe_haven" in game files)
+    -- The game's Kammi is at: data/entities/items/pickup/safe_haven.xml
+    local kammi = EntityLoad("data/entities/items/pickup/safe_haven.xml", x, y)
     
     if kammi and kammi ~= 0 then
         -- Tag it so we can track when it's used
@@ -55,6 +55,9 @@ function kammi_house.give_to_player(player_entity)
                 EntitySetComponentsWithTagEnabled(kammi, "enabled_in_hand", false)
                 EntitySetComponentsWithTagEnabled(kammi, "enabled_in_inventory", true)
                 
+                -- Track this Kammi so we know when it's used
+                kammi_house.track_kammi(kammi)
+                
                 print("[Survival] Kammi given to player")
                 GamePrint("You received the Kammi house!")
                 GamePrint("Throw it to place your base!")
@@ -71,31 +74,60 @@ end
 -- HOUSE PLACEMENT DETECTION
 -- ============================================================================
 
+-- Track the Kammi item we gave to the player
+local tracked_kammi_entity = nil
+local tracked_kammi_last_pos = nil
+
+function kammi_house.track_kammi(entity_id)
+    tracked_kammi_entity = entity_id
+    print("[Survival] Tracking Kammi entity: " .. tostring(entity_id))
+end
+
 -- Called each frame to detect when a Kammi house has been spawned
 function kammi_house.check_for_placed_house()
     if house_state.placed then
         return  -- Already have a house
     end
     
-    -- Look for Kammi building entities that the game spawns
-    -- When Kammi is used, it spawns a building with specific tags
-    local buildings = EntityGetWithTag("yourshop_house") or {}
+    -- Method 1: Track our given Kammi item
+    if tracked_kammi_entity then
+        if EntityGetIsAlive(tracked_kammi_entity) then
+            -- Still alive, update last known position
+            local x, y = EntityGetTransform(tracked_kammi_entity)
+            if x and y then
+                tracked_kammi_last_pos = { x = x, y = y }
+            end
+        else
+            -- Kammi was used/destroyed - house should be at last known position
+            if tracked_kammi_last_pos then
+                print("[Survival] Kammi used at " .. tracked_kammi_last_pos.x .. ", " .. tracked_kammi_last_pos.y)
+                kammi_house.register_house(tracked_kammi_last_pos.x, tracked_kammi_last_pos.y, nil)
+                tracked_kammi_entity = nil
+                tracked_kammi_last_pos = nil
+                return
+            end
+        end
+    end
     
-    -- Also check for the teleport target that Kammi creates
-    local teleport_targets = EntityGetWithTag("yourshop_teleport") or {}
+    -- Method 2: Look for furniture_bed which is spawned inside the Kammi house
+    -- This catches houses placed by any player or existing houses
+    local beds = EntityGetWithTag("furniture_bed") or {}
+    if #beds == 0 then
+        -- Also try looking for the bed entity by checking props near spawn
+        beds = EntityGetWithTag("prop") or {}
+    end
     
-    -- Check both
-    local house_entities = {}
-    for _, e in ipairs(buildings) do table.insert(house_entities, e) end
-    for _, e in ipairs(teleport_targets) do table.insert(house_entities, e) end
-    
-    if #house_entities > 0 then
-        -- Found a house!
-        local house = house_entities[1]
-        local hx, hy = EntityGetTransform(house)
-        
-        if hx and hy then
-            kammi_house.register_house(hx, hy, house)
+    for _, bed in ipairs(beds) do
+        local name = EntityGetName(bed)
+        if name and string.find(name, "bed") then
+            local bx, by = EntityGetTransform(bed)
+            if bx and by then
+                -- Found a bed, house is nearby (bed is offset from house center)
+                local house_x = bx + 36  -- Bed is spawned at pos_x - 36
+                local house_y = by + 8   -- Bed is spawned at pos_y - 8
+                kammi_house.register_house(house_x, house_y, nil)
+                return
+            end
         end
     end
 end
