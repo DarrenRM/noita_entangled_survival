@@ -125,6 +125,8 @@ function module.handle_player_death(player_entity)
         ComponentSetValue2(damage_model, "mFireFramesLeft", 0)
     end
     
+    print("[Survival] Disabling components...")
+    
     -- 2. Hide Sprites
     local sprites = EntityGetComponentIncludingDisabled(player_entity, "SpriteComponent") or {}
     for _, sprite in ipairs(sprites) do
@@ -135,7 +137,6 @@ function module.handle_player_death(player_entity)
     local all_controls = EntityGetComponentIncludingDisabled(player_entity, "ControlsComponent") or {}
     for _, controls in ipairs(all_controls) do
         ComponentSetValue2(controls, "enabled", false)
-        EntitySetComponentIsEnabled(player_entity, controls, false)
     end
     
     -- 4. Disable Interaction/Hitbox
@@ -150,6 +151,7 @@ function module.handle_player_death(player_entity)
         EntitySetComponentIsEnabled(player_entity, genome, false)
     end
     
+    print("[Survival] Entered death state.")
     GamePrint("You died! Respawning in " .. RESPAWN_DELAY .. " seconds...")
     
     return true  -- We handled the death
@@ -161,6 +163,8 @@ function module.respawn_player()
         return
     end
     
+    print("[Survival] Re-enabling components...")
+    
     -- 1. Re-enable Sprites
     local sprites = EntityGetComponentIncludingDisabled(player_entity, "SpriteComponent") or {}
     for _, sprite in ipairs(sprites) do
@@ -171,7 +175,6 @@ function module.respawn_player()
     local all_controls = EntityGetComponentIncludingDisabled(player_entity, "ControlsComponent") or {}
     for _, controls in ipairs(all_controls) do
         ComponentSetValue2(controls, "enabled", true)
-        EntitySetComponentIsEnabled(player_entity, controls, true)
     end
     
     -- 3. Re-enable Hitbox
