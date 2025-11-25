@@ -1,0 +1,315 @@
+-- Survival Mode System for Noita Entangled Worlds
+-- This module adds survival game features:
+-- 1. Kammi house as indestructible base with door
+-- 2. Backpack death system (drop items, respawn at base)
+-- 3. Placeable storage chests with spell inventory
+
+local rpc = net.new_rpc_namespace()
+
+local module = {}
+
+-- Sub-modules (loaded after this file initializes)
+local kammi_house = nil
+local dropped_backpack = nil
+local storage_chest = nil
+
+-- Survival mode state
+local survival_state = {
+    house_placed = false,
+    house_position = nil,  -- {x, y}
+    spawn_point = nil,     -- {x, y} - where players respawn
+    dropped_backpacks = {},  -- track active dropped backpacks
+    chests = {},           -- track placed chests
+}
+
+-- ============================================================================
+-- INITIALIZATION
+-- ============================================================================
+
+function module.on_late_init()
+    -- Load sub-modules
+    kammi_house = dofile_once("mods/quant.ew/files/system/survival/kammi_house.lua")
+    dropped_backpack = dofile_once("mods/quant.ew/files/system/survival/dropped_backpack.lua")
+    storage_chest = dofile_once("mods/quant.ew/files/system/survival/storage_chest.lua")
+    
+    print("[Survival] Survival mode initialized")
+end
+
+-- ============================================================================
+-- PLAYER SPAWN HOOKS
+-- ============================================================================
+
+function module.on_local_player_spawn(my_player)
+    print("[Survival] Player spawned, is_host: " .. tostring(ctx.is_host))
+    
+    -- Give host the Kammi item on first spawn
+    if ctx.is_host and not GameHasFlagRun("survival_kammi_given") then
+        GameAddFlagRun("survival_kammi_given")
+        
+        -- Give Kammi to host
+        if kammi_house then
+            kammi_house.give_to_player(my_player.entity)
+            GamePrint("Survival Mode: You have the Kammi house item!")
+        end
+    end
+    
+    -- If house is already placed, set up respawn point
+    if survival_state.house_placed and survival_state.spawn_point then
+        print("[Survival] House already placed, spawn point set")
+    end
+end
+
+-- ============================================================================
+-- DEATH HANDLING
+-- ============================================================================
+
+-- Override the death behavior for survival mode
+function module.handle_player_death(player_entity)
+    if not EntityGetIsAlive(player_entity) then
+        return false
+    end
+    
+    local x, y = EntityGetTransform(player_entity)
+    print("[Survival] Player died at " .. x .. ", " .. y)
+    
+    -- Only proceed if we have a spawn point (house placed)
+    if not survival_state.spawn_point then
+        GamePrint("No base! Place Kammi house to enable respawning.")
+        return false  -- Let default death handling occur
+    end
+    
+    -- Create dropped backpack with player's spells at death location
+    if dropped_backpack then
+        dropped_backpack.create_at_death(ctx.my_player, x, y)
+    end
+    
+    -- Drop wands on ground
+    drop_wands_at_location(player_entity, x, y)
+    
+    -- Teleport to spawn point
+    EntitySetTransform(player_entity, survival_state.spawn_point.x, survival_state.spawn_point.y)
+    
+    -- Restore some health
+    local damage_model = EntityGetFirstComponentIncludingDisabled(player_entity, "DamageModelComponent")
+    if damage_model then
+        local max_hp = ComponentGetValue2(damage_model, "max_hp")
+        ComponentSetValue2(damage_model, "hp", max_hp * 0.5)  -- Respawn with 50% HP
+    end
+    
+    -- Clear spell inventory (spells are in the backpack now)
+    clear_spell_inventory(player_entity)
+    
+    -- Give starter wand
+    give_starter_wand(player_entity)
+    
+    -- Notify other players
+    rpc.player_respawned(ctx.my_id, survival_state.spawn_point.x, survival_state.spawn_point.y)
+    
+    GamePrint("You respawned at base! Your items are at death location.")
+    
+    return true  -- We handled the death
+end
+
+-- ============================================================================
+-- HELPER FUNCTIONS
+-- ============================================================================
+
+function drop_wands_at_location(player_entity, x, y)
+    local children = EntityGetAllChildren(player_entity) or {}
+    
+    for _, child in ipairs(children) do
+        if EntityGetName(child) == "inventory_quick" then
+            local items = EntityGetAllChildren(child) or {}
+            local offset = 0
+            
+            for _, item in ipairs(items) do
+                -- Check if it's a wand
+                local ability = EntityGetFirstComponentIncludingDisabled(item, "AbilityComponent")
+                if ability and ComponentGetValue2(ability, "use_gun_script") then
+                    -- Remove from inventory
+                    EntityRemoveFromParent(item)
+                    
+                    -- Position near death location
+                    local drop_x = x + (offset - 1) * 20
+                    EntitySetTransform(item, drop_x, y - 10)
+                    
+                    -- Enable in world
+                    EntitySetComponentsWithTagEnabled(item, "enabled_in_world", true)
+                    EntitySetComponentsWithTagEnabled(item, "enabled_in_hand", false)
+                    EntitySetComponentsWithTagEnabled(item, "enabled_in_inventory", false)
+                    
+                    offset = offset + 1
+                end
+            end
+            break
+        end
+    end
+end
+
+function clear_spell_inventory(player_entity)
+    local children = EntityGetAllChildren(player_entity) or {}
+    
+    for _, child in ipairs(children) do
+        if EntityGetName(child) == "inventory_full" then
+            local items = EntityGetAllChildren(child) or {}
+            for _, item in ipairs(items) do
+                EntityKill(item)
+            end
+            break
+        end
+    end
+end
+
+function give_starter_wand(player_entity)
+    -- Spawn a basic starter wand
+    local x, y = EntityGetTransform(player_entity)
+    local wand = EntityLoad("data/entities/items/wand_level_01.xml", x, y)
+    
+    if wand and wand ~= 0 then
+        -- Pick it up
+        local children = EntityGetAllChildren(player_entity) or {}
+        for _, child in ipairs(children) do
+            if EntityGetName(child) == "inventory_quick" then
+                EntityAddChild(child, wand)
+                
+                local item_comp = EntityGetFirstComponentIncludingDisabled(wand, "ItemComponent")
+                if item_comp then
+                    ComponentSetValue2(item_comp, "inventory_slot", 0, 0)
+                    ComponentSetValue2(item_comp, "has_been_picked_by_player", true)
+                end
+                
+                EntitySetComponentsWithTagEnabled(wand, "enabled_in_world", false)
+                EntitySetComponentsWithTagEnabled(wand, "enabled_in_hand", false)
+                EntitySetComponentsWithTagEnabled(wand, "enabled_in_inventory", true)
+                break
+            end
+        end
+    end
+end
+
+-- ============================================================================
+-- HOUSE MANAGEMENT
+-- ============================================================================
+
+function module.set_house_placed(x, y)
+    survival_state.house_placed = true
+    survival_state.house_position = { x = x, y = y }
+    -- Spawn point is inside the house (offset from placement)
+    survival_state.spawn_point = { x = x + 20, y = y + 10 }
+    
+    GameAddFlagRun("survival_house_placed")
+    
+    -- Sync to other players
+    rpc.house_placed(x, y)
+    
+    print("[Survival] House placed at " .. x .. ", " .. y)
+    GamePrint("Base established! You will respawn here on death.")
+end
+
+function module.get_spawn_point()
+    return survival_state.spawn_point
+end
+
+function module.is_house_placed()
+    return survival_state.house_placed
+end
+
+-- ============================================================================
+-- WORLD UPDATE
+-- ============================================================================
+
+function module.on_world_update()
+    -- Check for interaction key (E) near chests/backpacks
+    local interact_key = 18  -- E key
+    
+    if InputIsKeyJustDown(interact_key) then
+        check_nearby_interactables()
+    end
+    
+    -- Render open UI if any
+    if storage_chest then
+        storage_chest.render_ui()
+    end
+    
+    if dropped_backpack then
+        dropped_backpack.render_ui()
+    end
+end
+
+function check_nearby_interactables()
+    if ctx.my_player == nil or ctx.my_player.entity == nil then
+        return
+    end
+    
+    local x, y = EntityGetTransform(ctx.my_player.entity)
+    local interact_radius = 30
+    
+    -- Check for storage chests
+    local chests = EntityGetInRadiusWithTag(x, y, interact_radius, "survival_chest")
+    if chests and #chests > 0 then
+        if storage_chest then
+            storage_chest.open(chests[1])
+        end
+        return
+    end
+    
+    -- Check for dropped backpacks
+    local dropped_backpacks = EntityGetInRadiusWithTag(x, y, interact_radius, "survival_dropped_backpack")
+    if dropped_backpacks and #dropped_backpacks > 0 then
+        if dropped_backpack then
+            dropped_backpack.open(dropped_backpacks[1])
+        end
+        return
+    end
+end
+
+-- ============================================================================
+-- RPC FUNCTIONS (Network sync)
+-- ============================================================================
+
+rpc.opts_reliable()
+rpc.opts_everywhere()
+function rpc.house_placed(x, y)
+    survival_state.house_placed = true
+    survival_state.house_position = { x = x, y = y }
+    survival_state.spawn_point = { x = x + 20, y = y + 10 }
+    
+    GameAddFlagRun("survival_house_placed")
+    
+    if ctx.rpc_peer_id ~= ctx.my_id then
+        GamePrint("Base established by " .. (ctx.rpc_player_data.name or "host"))
+    end
+end
+
+rpc.opts_reliable()
+rpc.opts_everywhere()
+function rpc.player_respawned(peer_id, x, y)
+    if peer_id ~= ctx.my_id then
+        local player_data = ctx.players[peer_id]
+        if player_data then
+            GamePrint((player_data.name or "Player") .. " respawned at base")
+        end
+    end
+end
+
+-- ============================================================================
+-- CROSS-CALL REGISTRATION
+-- ============================================================================
+
+-- Allow other systems to check if survival mode should handle death
+util.add_cross_call("survival_handle_death", function(player_entity)
+    return module.handle_player_death(player_entity)
+end)
+
+-- Allow kammi_house to register house placement
+util.add_cross_call("survival_house_placed", function(x, y)
+    module.set_house_placed(x, y)
+end)
+
+-- Check if survival mode is active
+util.add_cross_call("survival_is_active", function()
+    return ctx.proxy_opt.survival_mode == true
+end)
+
+return module
+

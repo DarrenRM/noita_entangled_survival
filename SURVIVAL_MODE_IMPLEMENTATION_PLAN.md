@@ -5,7 +5,7 @@
 This document outlines the comprehensive plan for adding a "Survival Mode" to the Noita Entangled Worlds multiplayer mod. The survival mode transforms the roguelike multiplayer experience into a persistent survival game with:
 
 1. **Kammi House** - An indestructible base with doors for players
-2. **Backpack Death System** - Drop items on death, respawn at base
+2. **Dropped Backpack System** - Drop items on death, respawn at base
 3. **Placeable Storage Chests** - Shared spell storage for teams
 4. **Launcher Integration** - Toggle survival mode in proxy settings
 
@@ -121,10 +121,10 @@ In the settings editor, add after the game mode selection:
 quant.ew/files/system/survival/
 ├── survival.lua              # Main survival module
 ├── kammi_house.lua           # House placement and management
-├── backpack.lua              # Death backpack system
+├── dropped_backpack.lua      # Dropped backpack system (on death)
 ├── storage_chest.lua         # Placeable chests
 └── entities/
-    ├── backpack.xml          # Backpack entity
+    ├── dropped_backpack.xml  # Dropped backpack entity
     ├── storage_chest.xml     # Chest entity
     ├── indestructible_wall.xml
     └── door.xml
@@ -133,7 +133,7 @@ quant.ew/data/entities/survival/
 ├── kammi_house.xml           # Modified Kammi
 ├── house_door.xml
 └── sprites/
-    ├── backpack.png
+    ├── dropped_backpack.png
     ├── chest.png
     └── door.png
 ```
@@ -227,7 +227,7 @@ end)
 
 ---
 
-## Phase 4: Backpack Death System
+## Phase 4: Dropped Backpack Death System
 
 ### Current Death Flow (local_health.lua)
 
@@ -249,21 +249,21 @@ Player HP <= 0
 survival_player_died() called
     ↓
 1. Serialize inventory (wands + spells)
-2. Spawn backpack entity at death location
-3. Drop wands on ground near backpack
+2. Spawn dropped backpack entity at death location
+3. Drop wands on ground near dropped backpack
 4. Teleport player to Kammi house
 5. Restore player with default loadout
 6. Sync across network
 ```
 
-### Backpack Entity
+### Dropped Backpack Entity
 
-**`quant.ew/files/system/survival/entities/backpack.xml`**
+**`quant.ew/files/system/survival/entities/dropped_backpack.xml`**
 
 ```xml
-<Entity tags="survival_backpack,interactable,item_physics">
+<Entity tags="survival_dropped_backpack,interactable,item_physics">
     <SpriteComponent
-        image_file="mods/quant.ew/files/system/survival/sprites/backpack.png"
+        image_file="mods/quant.ew/files/system/survival/sprites/dropped_backpack.png"
         z_index="10"
     />
     
@@ -274,8 +274,8 @@ survival_player_died() called
     />
     
     <ItemComponent
-        item_name="$survival_backpack"
-        custom_pickup_string="$survival_open_backpack"
+        item_name="$survival_dropped_backpack"
+        custom_pickup_string="$survival_open_dropped_backpack"
         play_pick_sound="0"
     />
     
@@ -290,7 +290,7 @@ survival_player_died() called
     />
     
     <LuaComponent
-        script_item_picked_up="mods/quant.ew/files/system/survival/backpack_interact.lua"
+        script_item_picked_up="mods/quant.ew/files/system/survival/dropped_backpack_interact.lua"
     />
     
     <CollisionTriggerComponent
@@ -302,17 +302,17 @@ survival_player_died() called
 </Entity>
 ```
 
-### Backpack Lua Logic
+### Dropped Backpack Lua Logic
 
 ```lua
--- backpack.lua
+-- dropped_backpack.lua
 local bitser = dofile_once("mods/quant.ew/files/lib/bitser.lua")
 local rpc = net.new_rpc_namespace()
 
-local backpack = {}
+local dropped_backpack = {}
 
--- Store spell inventory in backpack
-function backpack.create_at_death(player_data, x, y)
+-- Store spell inventory in dropped backpack
+function dropped_backpack.create_at_death(player_data, x, y)
     -- Get all spells from inventory_full
     local spells = inventory_helper.get_inventory_items(player_data, "inventory_full")
     local spell_data = {}
@@ -321,8 +321,8 @@ function backpack.create_at_death(player_data, x, y)
         table.insert(spell_data, inventory_helper.serialize_single_item(spell))
     end
     
-    -- Spawn backpack entity
-    local bp_entity = EntityLoad("mods/quant.ew/data/entities/survival/backpack.xml", x, y)
+    -- Spawn dropped backpack entity
+    local bp_entity = EntityLoad("mods/quant.ew/data/entities/survival/dropped_backpack.xml", x, y)
     
     -- Store serialized spells in VariableStorageComponent
     local storage = EntityGetFirstComponentIncludingDisabled(bp_entity, "VariableStorageComponent")
@@ -340,8 +340,8 @@ function backpack.create_at_death(player_data, x, y)
     return bp_entity
 end
 
--- Open backpack UI (similar to inventory)
-function backpack.open_ui(backpack_entity, player_entity)
+-- Open dropped backpack UI (similar to inventory)
+function dropped_backpack.open_ui(backpack_entity, player_entity)
     -- Get stored spell data
     local storage = EntityGetFirstComponentIncludingDisabled(backpack_entity, "VariableStorageComponent")
     local spell_data_str = ComponentGetValue2(storage, "value_string")
@@ -349,11 +349,11 @@ function backpack.open_ui(backpack_entity, player_entity)
     
     -- Show custom GUI for spell retrieval
     -- This will need a custom GUI implementation
-    ctx.survival_backpack_open = backpack_entity
-    ctx.survival_backpack_spells = spells
+    ctx.survival_dropped_backpack_open = backpack_entity
+    ctx.survival_dropped_backpack_spells = spells
 end
 
-return backpack
+return dropped_backpack
 ```
 
 ---
@@ -460,7 +460,7 @@ In `survival.lua`, we need to hook into the death system:
 ```lua
 -- survival.lua
 local kammi = dofile_once("mods/quant.ew/files/system/survival/kammi_house.lua")
-local backpack = dofile_once("mods/quant.ew/files/system/survival/backpack.lua")
+local dropped_backpack = dofile_once("mods/quant.ew/files/system/survival/dropped_backpack.lua")
 local chest_sys = dofile_once("mods/quant.ew/files/system/survival/storage_chest.lua")
 
 local module = {}
@@ -480,8 +480,8 @@ function module.survival_death_handler(player_entity)
     local x, y = EntityGetTransform(player_entity)
     local player_data = ctx.my_player
     
-    -- Create backpack with spells
-    backpack.create_at_death(player_data, x, y)
+    -- Create dropped backpack with spells
+    dropped_backpack.create_at_death(player_data, x, y)
     
     -- Respawn at house
     if house_spawn_point then
@@ -499,9 +499,9 @@ function module.survival_death_handler(player_entity)
     end
 end
 
--- Hook into world update for chest/backpack interaction
+-- Hook into world update for chest/dropped backpack interaction
 function module.on_world_update()
-    -- Check for E key press near chests/backpacks
+    -- Check for E key press near chests/dropped backpacks
     if InputIsKeyJustDown(18) then  -- E key
         check_nearby_interactables()
     end
@@ -511,9 +511,9 @@ function module.on_world_update()
         chest_sys.render_ui(ctx.survival_chest_open)
     end
     
-    -- Render backpack UI if open
-    if ctx.survival_backpack_open then
-        backpack.render_ui(ctx.survival_backpack_open)
+    -- Render dropped backpack UI if open
+    if ctx.survival_dropped_backpack_open then
+        dropped_backpack.render_ui(ctx.survival_dropped_backpack_open)
     end
 end
 
@@ -586,10 +586,10 @@ This creates:
 4. Set respawn point when house is placed
 
 ### Week 3: Death System
-1. Create backpack entity
+1. Create dropped backpack entity
 2. Implement death handler that:
    - Drops wands
-   - Creates backpack with spells
+   - Creates dropped backpack with spells
    - Teleports to house
 3. Network sync for death/respawn
 
@@ -664,15 +664,15 @@ rpc.opts_everywhere()
 quant.ew/
 ├── data/entities/survival/
 │   ├── kammi_survival.xml
-│   ├── backpack.xml
+│   ├── dropped_backpack.xml
 │   └── storage_chest.xml
 ├── files/system/survival/
 │   ├── survival.lua
 │   ├── kammi_house.lua
-│   ├── backpack.lua
+│   ├── dropped_backpack.lua
 │   ├── storage_chest.lua
 │   └── sprites/
-│       ├── backpack.png
+│       ├── dropped_backpack.png
 │       ├── chest.png
 │       ├── slot.png
 │       └── house/
@@ -696,11 +696,11 @@ noita-proxy/
 - [ ] Host receives Kammi item on spawn
 - [ ] House can be placed and is indestructible
 - [ ] Door opens and closes
-- [ ] Death creates backpack with spells
+- [ ] Death creates dropped backpack with spells
 - [ ] Wands drop on the ground
 - [ ] Player respawns at house
-- [ ] Backpack UI shows spell contents
-- [ ] Spells can be retrieved from backpack
+- [ ] Dropped backpack UI shows spell contents
+- [ ] Spells can be retrieved from dropped backpack
 - [ ] Storage chest can be placed
 - [ ] Chest UI works correctly
 - [ ] Multiple players can access same chest
