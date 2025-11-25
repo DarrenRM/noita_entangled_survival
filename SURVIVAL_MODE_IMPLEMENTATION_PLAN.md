@@ -400,9 +400,13 @@ Respawn:
    - Recursively enable all SpriteComponents
    - Iterate and enable all Controls/Hitbox/Genome components
    - Re-enable DamageModelComponent
-3. Set HP to 50% (and short invulnerability buffer)
-4. Give starter wand
-5. Sync across network
+3. Cleanup Entity:
+   - Remove temporary effects (GameEffectComponent, LifetimeComponent) to fix visual artifacts (mushrooms, crowns)
+   - Clear stains and fire status
+4. Set HP to 50% (and short invulnerability buffer)
+5. Give starter loadout (2 wands from vanilla lists)
+6. Set active item to first wand
+7. Sync across network
 ```
 
 ### Modifications to `local_health.lua`
