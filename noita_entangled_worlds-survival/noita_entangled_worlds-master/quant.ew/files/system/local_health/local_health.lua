@@ -345,9 +345,11 @@ local function player_died()
         end)
         if not success then
             print("[Error] Survival death handler failed: " .. tostring(result))
-        elseif result then
-            return -- Survival mode handled the death
         end
+        -- In Survival Mode, we always bypass the default "ghost/spectator" logic.
+        -- Whether the hook handled it (respawn) or rejected it (no base -> game over),
+        -- we don't want the multiplayer ghost transformation.
+        return 
     end
 
     if util.is_world_state_entity_like(ctx.my_player.entity) then
