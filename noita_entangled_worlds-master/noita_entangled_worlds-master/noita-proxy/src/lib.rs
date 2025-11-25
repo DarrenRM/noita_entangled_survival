@@ -158,6 +158,7 @@ pub struct GameSettings {
     chest_on_win: Option<bool>,
     wait_for_time: Option<bool>,
     timed: Option<bool>,
+    survival_mode: Option<bool>,
 }
 impl GameSettings {
     fn show_editor(&mut self, ui: &mut Ui, enabled: bool) {
@@ -359,6 +360,18 @@ impl GameSettings {
                     }
                 });
             });
+            ui.add_space(10.0);
+            ui.label(RichText::new("Survival Mode").color(Color32::LIGHT_GREEN));
+            {
+                let mut temp = game_settings.survival_mode.unwrap_or(def.survival_mode);
+                if ui
+                    .checkbox(&mut temp, "Enable Survival Mode")
+                    .on_hover_text("Adds survival features: Kammi base, dropped backpack on death, storage chests")
+                    .changed()
+                {
+                    game_settings.survival_mode = Some(temp)
+                }
+            }
             if cfg!(debug_assertions) {
                 ui.add_space(10.0);
                 ui.label(tr("connect_settings_debug"));
@@ -579,6 +592,7 @@ pub struct DefaultSettings {
     chest_on_win: bool,
     wait_for_time: bool,
     timed: bool,
+    survival_mode: bool,
 }
 
 impl Default for DefaultSettings {
@@ -614,6 +628,7 @@ impl Default for DefaultSettings {
             chest_on_win: true,
             wait_for_time: false,
             timed: true,
+            survival_mode: false,
         }
     }
 }

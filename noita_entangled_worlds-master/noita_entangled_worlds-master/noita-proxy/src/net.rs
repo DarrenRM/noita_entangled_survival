@@ -1086,6 +1086,10 @@ impl NetManager {
             "host_sampo",
             settings.give_host_sampo.unwrap_or(def.give_host_sampo),
         );
+        state.try_ws_write_option(
+            "survival_mode",
+            settings.survival_mode.unwrap_or(def.survival_mode),
+        );
         state.world.nice_terraforming = settings.nice_terraforming.unwrap_or(def.nice_terraforming);
         let rgb = self
             .new_desc
