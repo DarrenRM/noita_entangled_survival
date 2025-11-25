@@ -112,8 +112,8 @@ function module.handle_player_death(player_entity)
     
     -- === SIMPLE DEATH HANDLING (like Dead Isn't Dead) ===
     
-    -- 1. Play death sound
-    GamePlaySound("data/audio/Desktop/player.bank", "player/death", x, y)
+    -- 1. Play death sound (game over sound)
+    GamePlaySound("data/audio/Desktop/event_cues.bank", "event_cues/game_over/create", x, y)
     
     -- 2. Restore HP to max and make invulnerable
     local damage_model = EntityGetFirstComponentIncludingDisabled(player_entity, "DamageModelComponent")
@@ -210,10 +210,31 @@ function drop_wands_at_location(player_entity, x, y)
                     local drop_x = x + (offset - 1) * 20
                     EntitySetTransform(item, drop_x, y - 10)
                     
-                    -- Enable in world
+                    -- Enable in world (standard item tags)
                     EntitySetComponentsWithTagEnabled(item, "enabled_in_world", true)
                     EntitySetComponentsWithTagEnabled(item, "enabled_in_hand", false)
                     EntitySetComponentsWithTagEnabled(item, "enabled_in_inventory", false)
+                    
+                    -- Explicitly enable physics so wand falls
+                    local physics = EntityGetFirstComponentIncludingDisabled(item, "PhysicsBodyComponent")
+                    if physics then
+                        EntitySetComponentIsEnabled(item, physics, true)
+                    end
+                    
+                    -- Explicitly enable ALL sprite components on the wand
+                    local sprites = EntityGetComponentIncludingDisabled(item, "SpriteComponent") or {}
+                    for _, sprite in ipairs(sprites) do
+                        EntitySetComponentIsEnabled(item, sprite, true)
+                    end
+                    
+                    -- Also check child entities for sprites (wand glow effects etc)
+                    local wand_children = EntityGetAllChildren(item) or {}
+                    for _, wand_child in ipairs(wand_children) do
+                        local child_sprites = EntityGetComponentIncludingDisabled(wand_child, "SpriteComponent") or {}
+                        for _, sprite in ipairs(child_sprites) do
+                            EntitySetComponentIsEnabled(wand_child, sprite, true)
+                        end
+                    end
                     
                     offset = offset + 1
                     print("[Survival] Dropped wand at " .. drop_x .. ", " .. (y - 10))
