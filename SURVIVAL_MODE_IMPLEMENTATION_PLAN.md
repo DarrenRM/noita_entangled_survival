@@ -1,10 +1,32 @@
 # Noita Entangled Worlds - Survival Mode Implementation Plan
 
+## Current Status (Updated: Nov 25, 2025)
+
+### ✅ Completed
+- [x] **Proxy Launcher** - Survival Mode checkbox added to settings UI
+- [x] **Proxy Build** - Successfully compiling at version 1.6.2
+- [x] **Lua System Structure** - `survival.lua` and sub-modules created
+- [x] **init.lua Integration** - Conditional loading of survival system
+- [x] **Entity XMLs** - Dropped backpack, storage chest, chest item definitions
+- [x] **Development Environment** - Rust, CMake, short paths configured
+
+### 🔄 In Progress
+- [ ] **Testing** - Verify survival system loads without errors
+- [ ] **Kammi House** - Placement and teleport functionality
+- [ ] **Dropped Backpack** - Death handling and UI
+- [ ] **Storage Chest** - Placement and shared inventory UI
+
+### 📋 Not Started
+- [ ] **Network Sync** - RPC for multiplayer state sharing
+- [ ] **Polish** - Sprites, sounds, balance
+
+---
+
 ## Overview
 
 This document outlines the comprehensive plan for adding a "Survival Mode" to the Noita Entangled Worlds multiplayer mod. The survival mode transforms the roguelike multiplayer experience into a persistent survival game with:
 
-1. **Kammi House** - An indestructible base with doors for players
+1. **Kammi House** - An indestructible base with teleport entry/exit
 2. **Dropped Backpack System** - Drop items on death, respawn at base
 3. **Placeable Storage Chests** - Shared spell storage for teams
 4. **Launcher Integration** - Toggle survival mode in proxy settings
@@ -1185,6 +1207,51 @@ The `materials.xml` file contains all game materials. Key properties for indestr
 | Custom house structure | Use PixelSceneComponent like `safe_haven_building.xml` |
 | Find indestructible materials | Search `materials.xml` for high durability/hp values |
 | Reference existing chests | Use `chest_random.xml` entity as template |
+
+---
+
+## Build & Deployment Notes
+
+### Critical Learnings
+
+1. **Don't replace the entire mod folder** - The official mod includes `ewext.dll` (native extension) which we don't build. Always merge changes into the working baseline.
+
+2. **Version must match GitHub releases** - The proxy checks GitHub for the version tag. Use an existing version like `1.6.2` in `Cargo.toml`.
+
+3. **Use short paths on Windows** - Build fails with long paths. Use `D:\ew` instead of deep nested paths.
+
+4. **ewext.dll location** - Must be in `quant.ew/` root folder (not in NoitaPatcher/).
+
+5. **Backup first** - Keep `quant.ew.zip` as your baseline. Extract when needed.
+
+### Deployment Checklist
+
+```powershell
+# 1. Start with working baseline (from backup)
+Expand-Archive -Path "F:\...\mods\quant.ew.zip" -DestinationPath "F:\...\mods\" -Force
+
+# 2. Copy ONLY survival system files
+xcopy /E /I /Y "source\quant.ew\files\system\survival" "F:\...\mods\quant.ew\files\system\survival"
+
+# 3. Update init.lua (add survival loading block)
+
+# 4. Copy custom proxy (if Rust changes made)
+Copy-Item "D:\ew\noita-proxy\target\release\noita-proxy.exe" "C:\Users\...\Noita-Multiplayer\noita_proxy.exe"
+
+# 5. Verify version.lua exists and matches proxy
+Get-Content "F:\...\mods\quant.ew\files\version.lua"  # Should return "1.6.2"
+```
+
+### File Locations
+
+| Component | Path |
+|-----------|------|
+| Source Code | `D:\Code\noita-survival\noita_entangled_worlds-survival\` |
+| Build Dir (short path) | `D:\ew\` |
+| Proxy Exe | `C:\Users\<user>\Documents\Noita-Multiplayer\noita_proxy.exe` |
+| Installed Mod | `<Steam>\steamapps\common\Noita\mods\quant.ew\` |
+| Mod Backup | `<Steam>\steamapps\common\Noita\mods\quant.ew.zip` |
+| Noita Log | Proxy UI → "Noita Log" tab |
 
 ---
 

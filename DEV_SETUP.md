@@ -292,37 +292,193 @@ The [noita_xml_xsd](https://github.com/NathanSnail/noita_xml_xsd) project provid
 
 ## Building the Project
 
+### Prerequisites for Building
+
+#### 1. Rust Toolchain
+Install Rust from https://rustup.rs/
+
+```powershell
+# After installation, OPEN A NEW TERMINAL to refresh PATH
+# Verify installation:
+rustc --version
+cargo --version
+```
+
+#### 2. CMake
+Required for building audio dependencies (audiopus_sys).
+
+```powershell
+winget install Kitware.CMake
+# OPEN A NEW TERMINAL to refresh PATH
+cmake --version
+```
+
+#### 3. Short Working Path (IMPORTANT!)
+Windows has path length limits that break the build. **Clone/copy the project to a short path:**
+
+```powershell
+# BAD: D:\Code\noita-survival\noita_entangled_worlds-survival\noita_entangled_worlds-master\noita-proxy
+# GOOD: D:\ew\noita-proxy
+
+# Copy to short path:
+xcopy /E /I "D:\Code\noita-survival\noita_entangled_worlds-survival\noita_entangled_worlds-master" "D:\ew"
+```
+
+---
+
 ### Quick Build (Lua changes only)
 
-If you only modified Lua files in `quant.ew/`, just copy the folder to your Noita mods directory:
+**IMPORTANT:** Don't replace the entire mod folder! The official mod includes `ewext.dll` which we don't build. Instead, **merge your changes into the working baseline**.
+
+#### First Time Setup - Create Working Baseline
 
 ```powershell
-# Copy mod to Noita
-xcopy /E /Y "quant.ew" "%APPDATA%\..\LocalLow\Nolla_Games_Noita\mods\quant.ew\"
+# 1. Keep the official mod as your baseline (from quant.ew.zip backup or fresh install)
+# The backup at F:\...\mods\quant.ew.zip contains ewext.dll and all required files
+
+# 2. Extract if needed:
+Expand-Archive -Path "F:\SteamLibrary\steamapps\common\Noita\mods\quant.ew.zip" -DestinationPath "F:\SteamLibrary\steamapps\common\Noita\mods\" -Force
 ```
 
-### Full Build (Rust changes)
+#### Merging Survival Changes
 
 ```powershell
-# 1. Build native extension (ewext)
-cd noita_entangled_worlds-master\noita_entangled_worlds-master\ewext
-cargo build --release --target=i686-pc-windows-gnu
-copy target\i686-pc-windows-gnu\release\ewext.dll ..\quant.ew\
+# Copy ONLY the survival system files (don't overwrite the whole mod!)
+xcopy /E /I /Y "D:\Code\noita-survival\noita_entangled_worlds-survival\noita_entangled_worlds-master\quant.ew\files\system\survival" "F:\SteamLibrary\steamapps\common\Noita\mods\quant.ew\files\system\survival"
 
-# 2. Build proxy launcher
-cd ..\noita-proxy
+# Then manually update init.lua to add the survival loading (see below)
+```
+
+#### Required init.lua Change
+
+Add this block inside the `load_modules()` function (before the final `end`):
+
+```lua
+-- Survival Mode (optional)
+if ctx.proxy_opt.survival_mode then
+    ctx.load_system("survival")
+    print("[Survival] Survival mode enabled")
+end
+```
+
+#### Important Files NOT to Overwrite
+
+These files come from the official release and should not be replaced:
+- `ewext.dll` - Native extension (we don't build this)
+- `NoitaPatcher/` folder - Patching system
+- `files/version.lua` - Must match proxy version
+
+> **Note:** Adjust the Noita path if your Steam library is in a different location.
+
+---
+
+### Full Build (Rust Proxy)
+
+#### Version Compatibility (CRITICAL!)
+
+The proxy checks GitHub for the release version. **You must use a version that exists on GitHub:**
+
+```powershell
+# Check available versions:
+(Invoke-RestMethod "https://api.github.com/repos/IntQuant/noita_entangled_worlds/releases").tag_name | Select-Object -First 5
+# As of Nov 2025: v1.6.2, v1.6.1, v1.6.0, v1.5.5, v1.5.4
+```
+
+Set version in `noita-proxy/Cargo.toml`:
+```toml
+[package]
+name = "noita-proxy"
+version = "1.6.2"  # Must match an existing GitHub release!
+```
+
+#### Build Commands
+
+```powershell
+# Navigate to short path
+cd D:\ew\noita-proxy
+
+# Build release (takes 2-5 minutes first time)
 cargo build --release
 
-# Output: target\release\noita_proxy.exe
+# Output: D:\ew\noita-proxy\target\release\noita-proxy.exe
 ```
+
+#### Troubleshooting Build Issues
+
+**"CMake not found"**
+```powershell
+winget install Kitware.CMake
+# Open new terminal after installing
+```
+
+**"Path too long" / FileTracker errors**
+```powershell
+# Move project to shorter path like D:\ew
+```
+
+**"cargo not found" after installing Rust**
+```powershell
+# Open a new terminal to refresh PATH
+# Or manually refresh:
+$env:Path = [System.Environment]::GetEnvironmentVariable("Path","Machine") + ";" + [System.Environment]::GetEnvironmentVariable("Path","User")
+```
+
+**Build hanging or file lock errors**
+```powershell
+# Kill any stale cargo processes
+taskkill /IM cargo.exe /F
+# Clean and rebuild
+cargo clean
+cargo build --release
+```
+
+---
+
+### Deploying the Build
+
+After building, you need to deploy both the exe and the mod:
+
+```powershell
+# 1. Copy the proxy exe
+Copy-Item -Force "D:\ew\noita-proxy\target\release\noita-proxy.exe" "C:\Users\$env:USERNAME\Documents\Noita-Multiplayer\noita_proxy.exe"
+
+# 2. Copy the Steam API DLL (required!)
+Copy-Item -Force "D:\ew\redist\steam_api64.dll" "C:\Users\$env:USERNAME\Documents\Noita-Multiplayer\"
+
+# 3. Copy the mod to Noita
+xcopy /E /I /Y "D:\ew\quant.ew" "F:\SteamLibrary\steamapps\common\Noita\mods\quant.ew"
+
+# 4. Create version file (MUST match Cargo.toml version!)
+'return "1.6.2"' | Out-File -FilePath "F:\SteamLibrary\steamapps\common\Noita\mods\quant.ew\files\version.lua" -Encoding ASCII -NoNewline
+```
+
+#### One-Liner Deploy Script
+
+```powershell
+# Full deployment after building (adjust paths as needed)
+$version = "1.6.2"
+$ewPath = "D:\ew"
+$noitaPath = "F:\SteamLibrary\steamapps\common\Noita"
+$proxyPath = "C:\Users\$env:USERNAME\Documents\Noita-Multiplayer"
+
+Copy-Item -Force "$ewPath\noita-proxy\target\release\noita-proxy.exe" "$proxyPath\noita_proxy.exe"
+Copy-Item -Force "$ewPath\redist\steam_api64.dll" "$proxyPath\"
+Remove-Item -Recurse -Force "$noitaPath\mods\quant.ew" -ErrorAction SilentlyContinue
+xcopy /E /I /Y "$ewPath\quant.ew" "$noitaPath\mods\quant.ew"
+"return `"$version`"" | Out-File -FilePath "$noitaPath\mods\quant.ew\files\version.lua" -Encoding ASCII -NoNewline
+Write-Host "Deployed v$version!"
+```
+
+---
 
 ### Testing
 
-1. Start the proxy: `noita-proxy\target\release\noita_proxy.exe`
+1. Start the proxy: `C:\Users\<username>\Documents\Noita-Multiplayer\noita_proxy.exe`
 2. Create or join a lobby
-3. Launch Noita
-4. Enable the mod in Noita's mod menu
-5. Start a new game
+3. Look for **"Survival Mode"** checkbox in settings (if you've added it)
+4. Launch Noita
+5. Enable the mod in Noita's mod menu
+6. Start a new game
 
 ### Debugging
 
@@ -330,6 +486,16 @@ cargo build --release
 - Check `%APPDATA%\..\LocalLow\Nolla_Games_Noita\logger.txt` for Lua errors
 - Use `print()` in Lua - output goes to logger.txt
 - Use `GamePrint()` for in-game messages
+
+### Common Runtime Errors
+
+**"Failed to download mod" (404 Not Found)**
+- Your `Cargo.toml` version doesn't exist on GitHub
+- Change to v1.6.2 or latest available release and rebuild
+
+**Mod not loading / version mismatch**
+- Ensure `version.lua` exists in `<Noita>/mods/quant.ew/files/`
+- Contents must be `return "X.Y.Z"` matching your exe version
 
 ---
 
