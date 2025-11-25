@@ -118,20 +118,14 @@ function module.handle_player_death(player_entity)
         local max_hp = ComponentGetValue2(damage_model, "max_hp")
         ComponentSetValue2(damage_model, "hp", max_hp) -- Restore HP so they don't die while waiting
         ComponentSetValue2(damage_model, "wait_for_kill_flag_on_death", true)
-        ComponentSetValue2(damage_model, "mInvincibilityFrames", 600) -- 10s invincibility
-        
-        -- Disable taking damage completely
-        -- We rely on mInvincibilityFrames mostly, but let's also clear fire frames
-        ComponentSetValue2(damage_model, "mFireFramesLeft", 0)
+        -- Disable damage model completely to prevent environmental damage
+        EntitySetComponentIsEnabled(player_entity, damage_model, false)
     end
     
     print("[Survival] Disabling components...")
     
-    -- 2. Hide Sprites
-    local sprites = EntityGetComponentIncludingDisabled(player_entity, "SpriteComponent") or {}
-    for _, sprite in ipairs(sprites) do
-        EntitySetComponentIsEnabled(player_entity, sprite, false)
-    end
+    -- 2. Hide Sprites (Recursively)
+    set_sprite_visibility(player_entity, false)
     
     -- 3. Disable Controls
     local all_controls = EntityGetComponentIncludingDisabled(player_entity, "ControlsComponent") or {}
@@ -165,11 +159,8 @@ function module.respawn_player()
     
     print("[Survival] Re-enabling components...")
     
-    -- 1. Re-enable Sprites
-    local sprites = EntityGetComponentIncludingDisabled(player_entity, "SpriteComponent") or {}
-    for _, sprite in ipairs(sprites) do
-        EntitySetComponentIsEnabled(player_entity, sprite, true)
-    end
+    -- 1. Re-enable Sprites (Recursively)
+    set_sprite_visibility(player_entity, true)
     
     -- 2. Re-enable Controls
     local all_controls = EntityGetComponentIncludingDisabled(player_entity, "ControlsComponent") or {}
@@ -198,9 +189,10 @@ function module.respawn_player()
     -- Teleport to spawn point
     EntitySetTransform(player_entity, survival_state.spawn_point.x, survival_state.spawn_point.y)
     
-    -- Restore health (50%) and remove invincibility
+    -- Restore health (50%) and re-enable damage model
     local damage_model = EntityGetFirstComponentIncludingDisabled(player_entity, "DamageModelComponent")
     if damage_model then
+        EntitySetComponentIsEnabled(player_entity, damage_model, true)
         local max_hp = ComponentGetValue2(damage_model, "max_hp")
         ComponentSetValue2(damage_model, "hp", max_hp * 0.5)
         ComponentSetValue2(damage_model, "mInvincibilityFrames", 120) -- 2s spawn protection
@@ -221,6 +213,18 @@ end
 -- HELPER FUNCTIONS
 -- ============================================================================
 
+function set_sprite_visibility(entity, visible)
+    local sprites = EntityGetComponentIncludingDisabled(entity, "SpriteComponent") or {}
+    for _, sprite in ipairs(sprites) do
+        EntitySetComponentIsEnabled(entity, sprite, visible)
+    end
+    
+    local children = EntityGetAllChildren(entity) or {}
+    for _, child in ipairs(children) do
+        set_sprite_visibility(child, visible)
+    end
+end
+
 function drop_wands_at_location(player_entity, x, y)
     local children = EntityGetAllChildren(player_entity) or {}
     
@@ -240,10 +244,19 @@ function drop_wands_at_location(player_entity, x, y)
                     local drop_x = x + (offset - 1) * 20
                     EntitySetTransform(item, drop_x, y - 10)
                     
-                    -- Enable in world
+                    -- Enable in world (Standard tags)
                     EntitySetComponentsWithTagEnabled(item, "enabled_in_world", true)
                     EntitySetComponentsWithTagEnabled(item, "enabled_in_hand", false)
                     EntitySetComponentsWithTagEnabled(item, "enabled_in_inventory", false)
+                    
+                    -- Explicitly enable physics and sprites (fix for invisible wands)
+                    local physics = EntityGetFirstComponentIncludingDisabled(item, "PhysicsBodyComponent")
+                    if physics then EntitySetComponentIsEnabled(item, physics, true) end
+                    
+                    local sprites = EntityGetComponentIncludingDisabled(item, "SpriteComponent") or {}
+                    for _, sprite in ipairs(sprites) do
+                        EntitySetComponentIsEnabled(item, sprite, true)
+                    end
                     
                     offset = offset + 1
                 end
