@@ -745,6 +745,150 @@ noita-proxy/
 
 ---
 
+## Build Process & Compilation
+
+### Prerequisites
+
+1. **Rust Toolchain**
+   ```bash
+   # Install Rust via rustup
+   curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
+   
+   # Add Windows cross-compilation targets
+   rustup target add x86_64-pc-windows-gnu    # For Windows builds
+   rustup target add i686-pc-windows-gnu      # For 32-bit ewext builds
+   ```
+
+2. **Cross-compilation tools** (for Linux builds targeting Windows)
+   ```bash
+   # On Ubuntu/Debian
+   sudo apt install mingw-w64
+   
+   # Or install cross (simpler)
+   cargo install cross
+   ```
+
+3. **Python 3** (for release scripts)
+   ```bash
+   pip install tomllib  # Usually included in Python 3.11+
+   ```
+
+4. **Steam Redistributables**
+   - `steam_api64.dll` (Windows)
+   - `libsteam_api.so` (Linux)
+   - These are in `redist/` directory
+
+### Building the Proxy Launcher
+
+**Development Build (Debug):**
+```bash
+cd noita_entangled_worlds-master/noita_entangled_worlds-master
+
+# Build the proxy
+cd noita-proxy
+cargo build
+
+# The binary will be in:
+# target/debug/noita-proxy.exe (Windows)
+# target/debug/noita-proxy (Linux)
+```
+
+**Release Build:**
+```bash
+cd noita-proxy
+
+# Windows target (from Linux with cross-compilation)
+cargo build --release --target x86_64-pc-windows-gnu
+
+# Linux target
+cargo build --release
+
+# Or use the release-lto profile for smaller binary
+cross build --profile release-lto --target x86_64-unknown-linux-gnu
+```
+
+### Building the ewext (Noita Extension DLL)
+
+The ewext is a 32-bit Windows DLL that hooks into Noita:
+
+```bash
+cd ewext
+
+# Build for 32-bit Windows
+cargo build --release --target=i686-pc-windows-gnu
+
+# Copy to mod folder
+cp target/i686-pc-windows-gnu/release/ewext.dll ../quant.ew/ewext.dll
+```
+
+### Using the Justfile
+
+The project includes a `Justfile` for common tasks (requires [just](https://github.com/casey/just)):
+
+```bash
+# Install just
+cargo install just
+
+# Then use commands like:
+just build              # Build proxy (debug + release)
+just build_ext          # Build ewext DLL
+just build_ext_debug    # Build ewext DLL (debug)
+just run                # Run proxy in debug mode
+just run-rel            # Run proxy in release mode
+just release            # Check everything before release
+just make_release_assets  # Build release packages
+```
+
+### Creating Release Packages
+
+For distributing the mod:
+
+```bash
+# Run the release asset script
+python scripts/make_release_assets.py
+
+# This creates:
+# - target/noita-proxy-win.zip   (Windows proxy + steam_api64.dll)
+# - target/noita-proxy-linux.zip (Linux proxy + libsteam_api.so)
+# - target/quant.ew.zip          (Lua mod files)
+```
+
+### Testing Your Changes
+
+1. **Lua Mod Only** (no recompilation needed):
+   - Edit files in `quant.ew/files/system/survival/`
+   - Changes take effect on next Noita game start
+   
+2. **Proxy Changes** (needs recompilation):
+   - Edit files in `noita-proxy/src/`
+   - Run `cargo build` to compile
+   - Restart the proxy application
+
+3. **Full Test Cycle**:
+   ```bash
+   # 1. Build everything
+   just build_ext
+   cd noita-proxy && cargo build --release
+   
+   # 2. Copy ewext to mod folder
+   cp ewext/target/i686-pc-windows-gnu/release/ewext.dll quant.ew/ewext.dll
+   
+   # 3. Run proxy (it will use the quant.ew folder)
+   cd noita-proxy && cargo run --release
+   ```
+
+### Troubleshooting Build Issues
+
+| Issue | Solution |
+|-------|----------|
+| Missing `mingw-w64` | Install: `sudo apt install mingw-w64` |
+| Rust target not found | Add target: `rustup target add <target>` |
+| Steam library errors | Ensure `steam_api64.dll`/`libsteam_api.so` in correct location |
+| Cargo build slow | Use `cargo build --release` for faster runtime, slower compile |
+| ewext DLL not loading | Ensure 32-bit target: `i686-pc-windows-gnu` |
+
+---
+
 ## Development Tools Setup
 
 ### Lua Type Definitions (AutoLuaAPI)
