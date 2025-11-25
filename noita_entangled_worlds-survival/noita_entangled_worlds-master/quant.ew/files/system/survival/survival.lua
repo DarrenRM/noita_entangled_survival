@@ -205,8 +205,11 @@ function module.respawn_player()
         ComponentSetValue2(damage_model, "mInvincibilityFrames", 120) -- 2s spawn protection
     end
     
-    -- Give starter wand
-    give_starter_wand(player_entity)
+    -- Give starter wands and set active
+    give_starter_loadout(player_entity)
+    
+    -- Cleanup effects (stains, temp entities like crowns/mushrooms)
+    cleanup_player_entity(player_entity)
     
     -- Notify other players
     rpc.player_respawned(ctx.my_id, survival_state.spawn_point.x, survival_state.spawn_point.y)
@@ -219,6 +222,31 @@ end
 -- ============================================================================
 -- HELPER FUNCTIONS
 -- ============================================================================
+
+function cleanup_player_entity(player_entity)
+    local children = EntityGetAllChildren(player_entity) or {}
+    for _, child in ipairs(children) do
+        -- Remove GameEffects and Lifetime components (temporary stuff)
+        if not EntityHasTag(child, "perk_entity") then
+            local com = EntityGetFirstComponentIncludingDisabled(child, "GameEffectComponent")
+            local comt = EntityGetFirstComponentIncludingDisabled(child, "LifetimeComponent")
+            if (com ~= nil and ComponentGetValue2(com, "frames") ~= -1) 
+               or (comt ~= nil and ComponentGetValue2(comt, "lifetime") ~= -1) 
+               or EntityHasTag(child, "projectile") 
+            then
+                EntityKill(child)
+            end
+        end
+    end
+    
+    -- Clear stains/fire
+    local damage_model = EntityGetFirstComponentIncludingDisabled(player_entity, "DamageModelComponent")
+    if damage_model then
+        ComponentSetValue2(damage_model, "mFireProbability", 0)
+        ComponentSetValue2(damage_model, "mFireFramesLeft", 0)
+        ComponentSetValue2(damage_model, "air_in_lungs", ComponentGetValue2(damage_model, "air_in_lungs_max"))
+    end
+end
 
 function set_sprite_visibility(entity, visible)
     local sprites = EntityGetComponentIncludingDisabled(entity, "SpriteComponent") or {}
@@ -287,29 +315,51 @@ function clear_spell_inventory(player_entity)
     end
 end
 
-function give_starter_wand(player_entity)
-    -- Spawn a basic starter wand
+function give_starter_loadout(player_entity)
     local x, y = EntityGetTransform(player_entity)
-    local wand = EntityLoad("data/entities/items/wand_level_01.xml", x, y)
+    local wands = {
+        "data/entities/items/wand_level_01.xml",
+        "data/entities/items/wand_unshuffle_01.xml"
+    }
     
-    if wand and wand ~= 0 then
-        -- Pick it up
-        local children = EntityGetAllChildren(player_entity) or {}
-        for _, child in ipairs(children) do
-            if EntityGetName(child) == "inventory_quick" then
-                EntityAddChild(child, wand)
+    local first_wand = nil
+    
+    local children = EntityGetAllChildren(player_entity) or {}
+    local inventory_quick = nil
+    for _, child in ipairs(children) do
+        if EntityGetName(child) == "inventory_quick" then
+            inventory_quick = child
+            break
+        end
+    end
+    
+    if inventory_quick then
+        for i, wand_path in ipairs(wands) do
+            local wand = EntityLoad(wand_path, x, y)
+            if wand and wand ~= 0 then
+                EntityAddChild(inventory_quick, wand)
                 
                 local item_comp = EntityGetFirstComponentIncludingDisabled(wand, "ItemComponent")
                 if item_comp then
-                    ComponentSetValue2(item_comp, "inventory_slot", 0, 0)
+                    ComponentSetValue2(item_comp, "inventory_slot", i - 1, 0)
                     ComponentSetValue2(item_comp, "has_been_picked_by_player", true)
                 end
                 
                 EntitySetComponentsWithTagEnabled(wand, "enabled_in_world", false)
                 EntitySetComponentsWithTagEnabled(wand, "enabled_in_hand", false)
                 EntitySetComponentsWithTagEnabled(wand, "enabled_in_inventory", true)
-                break
+                
+                if i == 1 then first_wand = wand end
             end
+        end
+    end
+    
+    -- Set active item to first wand
+    if first_wand then
+        local inventory2 = EntityGetFirstComponentIncludingDisabled(player_entity, "Inventory2Component")
+        if inventory2 then
+            ComponentSetValue2(inventory2, "mActiveItem", first_wand)
+            ComponentSetValue2(inventory2, "mActualActiveItem", first_wand)
         end
     end
 end
