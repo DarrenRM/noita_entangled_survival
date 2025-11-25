@@ -34,6 +34,9 @@ desktop.ini
 # Keep the original zip for reference but don't track extracted if re-extracted
 # noita_entangled_worlds-master.zip is fine to track
 
+# Reference data (not to be committed)
+noitadata-main/
+
 # Build outputs (we'll build these ourselves)
 noita_entangled_worlds-master/noita_entangled_worlds-master/noita-proxy/target/
 noita_entangled_worlds-master/noita_entangled_worlds-master/ewext/target/

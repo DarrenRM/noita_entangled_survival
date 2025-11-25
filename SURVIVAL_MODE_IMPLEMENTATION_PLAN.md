@@ -936,6 +936,114 @@ We can create a custom indestructible material in `materials.xml`:
 
 ---
 
+## noitadata Reference (Local Copy)
+
+We have a local copy of the [noitadata repository](https://github.com/NathanSnail/noitadata) in `noitadata-main/` (gitignored - for reference only).
+
+This contains **extracted Noita game data files** including all sprites, entity definitions, materials, and scripts.
+
+### Directory Structure
+
+```
+noitadata-main/noitadata-main/data/
+├── buildings_gfx/          # Building sprites (stash.png, chest_*.png, etc.)
+├── entities/               # All entity XML definitions
+│   ├── buildings/          # Buildings, teleports, traps
+│   ├── items/              # Items, pickups, chests
+│   └── props/              # Props, pixel scene structures
+├── items_gfx/              # Item sprites
+├── materials.xml           # Full material definitions (17,000+ lines!)
+├── biome_impl/             # Pixel scene PNGs for structures
+└── scripts/                # Lua scripts
+```
+
+### Key Resources for Survival Mode
+
+| Resource | Location | Usage |
+|----------|----------|-------|
+| **Stash sprite** | `data/buildings_gfx/stash.png` | Dropped backpack visual |
+| **Stash animation** | `data/buildings_gfx/stash.xml` | Has open/close animations! |
+| **Chest sprites** | `data/buildings_gfx/chest_*.png` | Storage chest visuals |
+| **Chest entity** | `data/entities/items/pickup/chest_random.xml` | Reference for chest implementation |
+| **Teleport entity** | `data/entities/buildings/teleport.xml` | TeleportComponent usage |
+| **Safe haven** | `data/entities/buildings/safe_haven_building.xml` | PixelSceneComponent example |
+| **Materials** | `data/materials.xml` | All material properties |
+
+### Stash Animation Data
+
+The `stash.xml` sprite has useful animations we could use for the dropped backpack:
+
+```xml
+<!-- From data/buildings_gfx/stash.xml -->
+<Sprite filename="data/buildings_gfx/stash.png" offset_x="10" offset_y="19">
+    <RectAnimation name="stand" />      <!-- Closed state -->
+    <RectAnimation name="opening" />    <!-- Open animation -->
+    <RectAnimation name="open" />       <!-- Open state -->
+    <RectAnimation name="closing" />    <!-- Close animation -->
+    <RectAnimation name="shake" />      <!-- Shake when interacted -->
+</Sprite>
+```
+
+### TeleportComponent Example
+
+For the Kammi house entry/exit system, we could use TeleportComponent:
+
+```xml
+<!-- From data/entities/buildings/teleport.xml -->
+<TeleportComponent
+    target_x_is_absolute_position="1"
+    target.x="-677" 
+    target.y="280" 
+/>
+<HitboxComponent 
+    aabb_min_x="-15" aabb_min_y="-15"
+    aabb_max_x="15" aabb_max_y="15" 
+/>
+```
+
+### PixelSceneComponent Example
+
+For spawning complete structures (alternative to using game's Kammi):
+
+```xml
+<!-- From data/entities/buildings/safe_haven_building.xml -->
+<PixelSceneComponent
+    pixel_scene="data/biome_impl/safe_haven.png"
+    pixel_scene_visual="data/biome_impl/safe_haven_visual.png"
+    pixel_scene_background="data/biome_impl/safe_haven_background.png"
+    offset_x="-80"
+    offset_y="-60"
+    skip_biome_checks="1"
+/>
+```
+
+### Materials Reference
+
+The `materials.xml` file contains all game materials. Key properties for indestructible structures:
+
+- `durability` - Higher = harder to destroy
+- `hp` - Hit points before breaking
+- `cell_type` - solid, liquid, gas, fire
+- `liquid_static` - Prevents material from flowing
+- Tags like `[solid]`, `[static]`, `[indestructible]`
+
+**Potentially useful existing materials:**
+- `steel_static` - Strong static metal
+- `rock_static` - Indestructible rock
+- `templebrick_static` - Temple walls
+
+### Outstanding Issues & Solutions
+
+| Issue | noitadata Solution |
+|-------|-------------------|
+| Dropped backpack needs animations | Use `stash.xml` animation definitions for open/close states |
+| Need teleport mechanics | Reference `teleport.xml` for TeleportComponent setup |
+| Custom house structure | Use PixelSceneComponent like `safe_haven_building.xml` |
+| Find indestructible materials | Search `materials.xml` for high durability/hp values |
+| Reference existing chests | Use `chest_random.xml` entity as template |
+
+---
+
 ## References
 
 - [Noita Wiki - Modding](https://noita.wiki.gg/wiki/Modding)
@@ -945,4 +1053,5 @@ We can create a custom indestructible material in `materials.xml`:
 - [Noita API Documentation](https://github.com/IntQuant/noita_entangled_worlds/tree/master/docs)
 - [AutoLuaAPI - Lua Type Definitions](https://github.com/NathanSnail/AutoLuaAPI)
 - [noita_xml_xsd - XML Schemas](https://github.com/NathanSnail/noita_xml_xsd)
+- [noitadata - Game Data Files](https://github.com/NathanSnail/noitadata) ⭐ Local copy in `noitadata-main/`
 
