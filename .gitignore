@@ -1,0 +1,44 @@
+# Rust build artifacts
+target/
+**/*.rs.bk
+Cargo.lock
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.Python
+*.egg-info/
+
+# IDE
+.idea/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Noita
+*.pdb
+
+# Archives
+*.zip
+*.tar.gz
+
+# Logs
+*.log
+
+# Keep the original zip for reference but don't track extracted if re-extracted
+# noita_entangled_worlds-master.zip is fine to track
+
+# Build outputs (we'll build these ourselves)
+noita_entangled_worlds-master/noita_entangled_worlds-master/noita-proxy/target/
+noita_entangled_worlds-master/noita_entangled_worlds-master/ewext/target/
+noita_entangled_worlds-master/noita_entangled_worlds-master/noita_api/target/
+noita_entangled_worlds-master/noita_entangled_worlds-master/shared/target/
+noita_entangled_worlds-master/noita_entangled_worlds-master/blob_guy/target/
+noita_entangled_worlds-master/noita_entangled_worlds-master/extra/malloc_probe/target/
+

@@ -1,0 +1,912 @@
+# Noita Entangled Worlds - Survival Mode Implementation Plan
+
+## Overview
+
+This document outlines the comprehensive plan for adding a "Survival Mode" to the Noita Entangled Worlds multiplayer mod. The survival mode transforms the roguelike multiplayer experience into a persistent survival game with:
+
+1. **Kammi House** - An indestructible base with doors for players
+2. **Backpack Death System** - Drop items on death, respawn at base
+3. **Placeable Storage Chests** - Shared spell storage for teams
+4. **Launcher Integration** - Toggle survival mode in proxy settings
+
+---
+
+## Architecture Overview
+
+### Codebase Structure
+
+```
+noita_entangled_worlds-master/
+├── noita-proxy/           # Rust proxy launcher (UI, networking, settings)
+│   ├── src/
+│   │   ├── lib.rs         # Main app, GameSettings, DefaultSettings
+│   │   ├── net/
+│   │   │   ├── proxy_opt.rs   # Settings passed to Lua mod
+│   │   │   └── ...
+│   └── Cargo.toml
+├── quant.ew/              # Lua mod (in-game logic)
+│   ├── init.lua           # Main initialization, loads systems
+│   ├── settings.lua       # In-game settings UI
+│   └── files/
+│       ├── core/          # Core utilities (ctx, net, util, etc.)
+│       ├── system/        # Feature modules (damage, local_health, etc.)
+│       │   └── survival/  # NEW: Survival mode system (to be created)
+│       └── lib/           # Helper libraries
+└── ewext/                 # Native Rust extension for Noita
+```
+
+### Settings Flow
+
+```
+Proxy Launcher (Rust)           Noita Mod (Lua)
+─────────────────────           ───────────────
+GameSettings                    ctx.proxy_opt
+    │                               ▲
+    ▼                               │
+DefaultSettings ───► proxy_opt ────►│
+                     (net.rs)       │
+```
+
+---
+
+## Phase 1: Proxy Launcher - Survival Mode Toggle
+
+### Files to Modify
+
+**`noita-proxy/src/lib.rs`**
+
+1. Add `survival_mode: Option<bool>` to `GameSettings` struct (line ~161)
+2. Add `survival_mode: bool` to `DefaultSettings` struct (line ~582)
+3. Add UI checkbox in `GameSettings::show_editor()` method (around line ~500)
+
+```rust
+// In GameSettings struct
+pub struct GameSettings {
+    // ... existing fields ...
+    survival_mode: Option<bool>,       // NEW
+}
+
+// In DefaultSettings
+pub struct DefaultSettings {
+    // ... existing fields ...
+    survival_mode: bool,               // NEW: default false
+}
+
+// In DefaultSettings::default()
+impl Default for DefaultSettings {
+    fn default() -> Self {
+        DefaultSettings {
+            // ... existing fields ...
+            survival_mode: false,
+        }
+    }
+}
+```
+
+**`noita-proxy/src/net.rs`** (around line ~958)
+
+Add to the settings write section:
+```rust
+state.try_ws_write_option("survival_mode", settings.survival_mode.unwrap_or(def.survival_mode));
+```
+
+**`noita-proxy/assets/lang/en-US/main.ftl`**
+
+Add translation strings:
+```ftl
+Survival-mode = Survival Mode
+survival_mode_desc = Enables survival features: Kammi base, backpack on death, storage chests
+```
+
+### UI Location
+
+In the settings editor, add after the game mode selection:
+```rust
+{
+    let mut temp = game_settings.survival_mode.unwrap_or(def.survival_mode);
+    if ui.checkbox(&mut temp, tr("Survival-mode")).changed() {
+        game_settings.survival_mode = Some(temp)
+    }
+    ui.label(tr("survival_mode_desc"));
+}
+```
+
+---
+
+## Phase 2: Lua Mod - Survival System Module
+
+### Create New Directory Structure
+
+```
+quant.ew/files/system/survival/
+├── survival.lua              # Main survival module
+├── kammi_house.lua           # House placement and management
+├── backpack.lua              # Death backpack system
+├── storage_chest.lua         # Placeable chests
+└── entities/
+    ├── backpack.xml          # Backpack entity
+    ├── storage_chest.xml     # Chest entity
+    ├── indestructible_wall.xml
+    └── door.xml
+
+quant.ew/data/entities/survival/
+├── kammi_house.xml           # Modified Kammi
+├── house_door.xml
+└── sprites/
+    ├── backpack.png
+    ├── chest.png
+    └── door.png
+```
+
+### Module Registration
+
+**`quant.ew/init.lua`** - Add to `load_modules()`:
+
+```lua
+-- Around line 73, after game_mode checks
+if ctx.proxy_opt.survival_mode then
+    ctx.load_system("survival")
+end
+```
+
+---
+
+## Phase 3: Kammi House Implementation
+
+### Concept
+
+- Host receives Kammi item on spawn
+- When placed, creates an indestructible structure
+- Has a door that can be opened/closed via interaction
+- Serves as respawn point for all players
+
+### Entity Design
+
+**`quant.ew/data/entities/survival/kammi_survival.xml`**
+
+```xml
+<Entity name="kammi_survival" tags="survival_house,teleport_target">
+    <!-- Base house sprite (indestructible background) -->
+    <SpriteComponent
+        image_file="mods/quant.ew/files/system/survival/sprites/house.png"
+        z_index="-100"
+    />
+    
+    <!-- Collision for walls (indestructible) -->
+    <PhysicsBody2Component
+        is_kinematic="1"
+        destroy_body_if_entity_destroyed="0"
+    />
+    
+    <!-- PixelScene for the actual structure -->
+    <PixelSceneComponent
+        pixel_scene="mods/quant.ew/files/system/survival/scenes/house.png"
+        material_file="mods/quant.ew/files/system/survival/scenes/house_materials.png"
+    />
+    
+    <!-- Script for door management -->
+    <LuaComponent
+        script_source_file="mods/quant.ew/files/system/survival/kammi_house.lua"
+    />
+</Entity>
+```
+
+### House Materials Strategy
+
+To make the house indestructible:
+1. Use a custom material (modify `materials.xml`) that is immune to damage
+2. OR use the `PhysicsBody2Component` with `is_kinematic="1"` for structure
+3. The walls should use a material like `steel_static` or a custom invulnerable material
+
+### Door Mechanics
+
+```lua
+-- kammi_house.lua
+local house = {}
+
+-- Door state management
+local door_open = false
+
+function house.toggle_door(entity)
+    door_open = not door_open
+    if door_open then
+        -- Remove collision for door area
+        -- Spawn open door sprite
+    else
+        -- Add collision for door area
+        -- Spawn closed door sprite
+    end
+end
+
+-- Interaction handler
+util.add_cross_call("survival_door_interact", function(player_entity)
+    house.toggle_door()
+    rpc.sync_door_state(door_open)
+end)
+```
+
+---
+
+## Phase 4: Backpack Death System
+
+### Current Death Flow (local_health.lua)
+
+```
+Player HP <= 0
+    ↓
+player_died() called
+    ↓
+Polymorphs into "notplayer" enemy
+    ↓
+Teammates must kill to revive
+```
+
+### New Survival Death Flow
+
+```
+Player HP <= 0
+    ↓
+survival_player_died() called
+    ↓
+1. Serialize inventory (wands + spells)
+2. Spawn backpack entity at death location
+3. Drop wands on ground near backpack
+4. Teleport player to Kammi house
+5. Restore player with default loadout
+6. Sync across network
+```
+
+### Backpack Entity
+
+**`quant.ew/files/system/survival/entities/backpack.xml`**
+
+```xml
+<Entity tags="survival_backpack,interactable,item_physics">
+    <SpriteComponent
+        image_file="mods/quant.ew/files/system/survival/sprites/backpack.png"
+        z_index="10"
+    />
+    
+    <PhysicsBodyComponent
+        _tags="enabled_in_world"
+        allow_sleep="1"
+        auto_clean="0"
+    />
+    
+    <ItemComponent
+        item_name="$survival_backpack"
+        custom_pickup_string="$survival_open_backpack"
+        play_pick_sound="0"
+    />
+    
+    <VariableStorageComponent
+        name="spell_data"
+        value_string=""
+    />
+    
+    <VariableStorageComponent
+        name="owner_peer_id"
+        value_string=""
+    />
+    
+    <LuaComponent
+        script_item_picked_up="mods/quant.ew/files/system/survival/backpack_interact.lua"
+    />
+    
+    <CollisionTriggerComponent
+        width="20"
+        height="20"
+        radius="20"
+        required_tag="ew_peer"
+    />
+</Entity>
+```
+
+### Backpack Lua Logic
+
+```lua
+-- backpack.lua
+local bitser = dofile_once("mods/quant.ew/files/lib/bitser.lua")
+local rpc = net.new_rpc_namespace()
+
+local backpack = {}
+
+-- Store spell inventory in backpack
+function backpack.create_at_death(player_data, x, y)
+    -- Get all spells from inventory_full
+    local spells = inventory_helper.get_inventory_items(player_data, "inventory_full")
+    local spell_data = {}
+    
+    for _, spell in ipairs(spells) do
+        table.insert(spell_data, inventory_helper.serialize_single_item(spell))
+    end
+    
+    -- Spawn backpack entity
+    local bp_entity = EntityLoad("mods/quant.ew/data/entities/survival/backpack.xml", x, y)
+    
+    -- Store serialized spells in VariableStorageComponent
+    local storage = EntityGetFirstComponentIncludingDisabled(bp_entity, "VariableStorageComponent")
+    ComponentSetValue2(storage, "value_string", bitser.dumps(spell_data))
+    
+    -- Drop wands on ground nearby
+    local wands = inventory_helper.get_inventory_items(player_data, "inventory_quick")
+    for i, wand in ipairs(wands) do
+        EntityRemoveFromParent(wand)
+        local wx = x + (i - 2) * 15  -- Spread wands out
+        EntitySetTransform(wand, wx, y - 10)
+        EntitySetComponentsWithTagEnabled(wand, "enabled_in_world", true)
+    end
+    
+    return bp_entity
+end
+
+-- Open backpack UI (similar to inventory)
+function backpack.open_ui(backpack_entity, player_entity)
+    -- Get stored spell data
+    local storage = EntityGetFirstComponentIncludingDisabled(backpack_entity, "VariableStorageComponent")
+    local spell_data_str = ComponentGetValue2(storage, "value_string")
+    local spells = bitser.loads(spell_data_str)
+    
+    -- Show custom GUI for spell retrieval
+    -- This will need a custom GUI implementation
+    ctx.survival_backpack_open = backpack_entity
+    ctx.survival_backpack_spells = spells
+end
+
+return backpack
+```
+
+---
+
+## Phase 5: Storage Chest System
+
+### Concept
+
+- Item that players can carry and place
+- Creates a persistent chest when placed
+- 6x6 grid inventory accessible via 'E' key
+- Networked so all players see same contents
+
+### Chest Entity
+
+Similar to backpack but with:
+- Larger sprite
+- Permanent placement (doesn't despawn)
+- Network sync for contents
+
+### Chest UI
+
+The chest needs a custom GUI. We can reuse concepts from the inventory system:
+
+```lua
+-- storage_chest.lua
+local gui = GuiCreate()
+local chest = {}
+
+local GRID_SIZE = 6
+local SLOT_SIZE = 20
+
+function chest.render_ui(chest_entity)
+    if ctx.survival_chest_open ~= chest_entity then return end
+    
+    GuiStartFrame(gui)
+    local screen_w, screen_h = GuiGetScreenDimensions(gui)
+    
+    -- Background panel
+    local panel_x = (screen_w - GRID_SIZE * SLOT_SIZE) / 2
+    local panel_y = (screen_h - GRID_SIZE * SLOT_SIZE) / 2
+    
+    GuiImage(gui, 1, panel_x - 10, panel_y - 10, 
+             "mods/quant.ew/files/system/survival/sprites/chest_bg.png", 1, 1, 1)
+    
+    -- Render slots
+    local spells = get_chest_contents(chest_entity)
+    for row = 0, GRID_SIZE - 1 do
+        for col = 0, GRID_SIZE - 1 do
+            local slot_idx = row * GRID_SIZE + col + 1
+            local sx = panel_x + col * SLOT_SIZE
+            local sy = panel_y + row * SLOT_SIZE
+            
+            -- Empty slot background
+            GuiImage(gui, 100 + slot_idx, sx, sy, 
+                     "mods/quant.ew/files/system/survival/sprites/slot.png", 1, 1, 1)
+            
+            -- Spell icon if present
+            if spells[slot_idx] then
+                -- Render spell sprite
+                render_spell_icon(gui, 200 + slot_idx, sx, sy, spells[slot_idx])
+            end
+        end
+    end
+    
+    -- Close button
+    if GuiButton(gui, 999, panel_x + GRID_SIZE * SLOT_SIZE - 20, panel_y - 25, "X") then
+        ctx.survival_chest_open = nil
+    end
+end
+```
+
+### Network Sync for Chests
+
+```lua
+-- RPC functions for chest sync
+rpc.opts_reliable()
+function rpc.chest_contents_changed(chest_id, slot, spell_data)
+    -- Update local chest contents
+    local chest_entity = get_chest_by_network_id(chest_id)
+    if chest_entity then
+        update_chest_slot(chest_entity, slot, spell_data)
+    end
+end
+
+rpc.opts_reliable()
+function rpc.request_chest_contents(chest_id)
+    if ctx.is_host then
+        -- Send full chest contents to requester
+        local contents = get_full_chest_contents(chest_id)
+        rpc.send_chest_contents(chest_id, contents)
+    end
+end
+```
+
+---
+
+## Phase 6: Integration & Respawn System
+
+### Modified Death Handler
+
+In `survival.lua`, we need to hook into the death system:
+
+```lua
+-- survival.lua
+local kammi = dofile_once("mods/quant.ew/files/system/survival/kammi_house.lua")
+local backpack = dofile_once("mods/quant.ew/files/system/survival/backpack.lua")
+local chest_sys = dofile_once("mods/quant.ew/files/system/survival/storage_chest.lua")
+
+local module = {}
+
+-- Track the house location for respawning
+local house_spawn_point = nil
+
+function module.on_local_player_spawn(my_player)
+    -- Give host the Kammi item
+    if ctx.is_host and not GameHasFlagRun("survival_house_placed") then
+        kammi.give_to_player(my_player.entity)
+    end
+end
+
+-- Override death behavior
+function module.survival_death_handler(player_entity)
+    local x, y = EntityGetTransform(player_entity)
+    local player_data = ctx.my_player
+    
+    -- Create backpack with spells
+    backpack.create_at_death(player_data, x, y)
+    
+    -- Respawn at house
+    if house_spawn_point then
+        -- Teleport to house
+        EntitySetTransform(player_entity, house_spawn_point.x, house_spawn_point.y)
+        
+        -- Restore health
+        util.set_ent_health(player_entity, { 1.0, 1.0 })  -- 25 HP
+        
+        -- Clear inventory
+        clear_inventory(player_data)
+        
+        -- Give default wand
+        give_starter_wand(player_entity)
+    end
+end
+
+-- Hook into world update for chest/backpack interaction
+function module.on_world_update()
+    -- Check for E key press near chests/backpacks
+    if InputIsKeyJustDown(18) then  -- E key
+        check_nearby_interactables()
+    end
+    
+    -- Render chest UI if open
+    if ctx.survival_chest_open then
+        chest_sys.render_ui(ctx.survival_chest_open)
+    end
+    
+    -- Render backpack UI if open
+    if ctx.survival_backpack_open then
+        backpack.render_ui(ctx.survival_backpack_open)
+    end
+end
+
+return module
+```
+
+---
+
+## Phase 7: Build & Compilation Process
+
+### Prerequisites (Windows)
+
+1. **Rust toolchain**: Install from https://rustup.rs/
+2. **Target for ewext**: `rustup target add i686-pc-windows-gnu`
+3. **MinGW-w64**: For cross-compiling the 32-bit DLL
+4. **Python 3**: For build scripts
+
+### Build Steps
+
+```powershell
+# 1. Navigate to project directory
+cd D:\Code\noita-survival\noita_entangled_worlds-master\noita_entangled_worlds-master
+
+# 2. Build the ewext (Noita native extension)
+cd ewext
+cargo build --release --target=i686-pc-windows-gnu
+copy target\i686-pc-windows-gnu\release\ewext.dll ..\quant.ew\ewext.dll
+cd ..
+
+# 3. Build the proxy launcher
+cd noita-proxy
+cargo build --release
+cd ..
+
+# The built proxy will be at:
+# noita-proxy/target/release/noita_proxy.exe
+```
+
+### Deploying Changes
+
+1. **Lua mod changes**: Copy `quant.ew/` folder to Noita mods directory
+2. **Proxy changes**: Replace the executable in `C:\Users\Darren\Documents\Noita-Multiplayer\`
+
+### Distribution
+
+To create a release archive:
+```powershell
+python scripts/make_release_assets.py
+```
+
+This creates:
+- `noita-proxy-win.zip` - Windows proxy + mod
+- `noita-proxy-linux.zip` - Linux version
+- `noita-proxy-macos.zip` - macOS version
+
+---
+
+## Implementation Order
+
+### Week 1: Foundation
+1. ✅ Understand codebase
+2. Add `survival_mode` option to proxy launcher
+3. Create basic survival system module skeleton
+4. Pass survival mode setting to Lua mod
+
+### Week 2: Kammi House
+1. Create house entity with indestructible structure
+2. Implement door mechanism
+3. Give Kammi to host on spawn
+4. Set respawn point when house is placed
+
+### Week 3: Death System
+1. Create backpack entity
+2. Implement death handler that:
+   - Drops wands
+   - Creates backpack with spells
+   - Teleports to house
+3. Network sync for death/respawn
+
+### Week 4: Storage & UI
+1. Create storage chest entity
+2. Implement chest placement
+3. Create chest UI (6x6 grid)
+4. Implement drag-and-drop spell management
+5. Network sync for chest contents
+
+### Week 5: Polish & Testing
+1. Testing with multiple players
+2. Bug fixes
+3. UI polish
+4. Documentation
+
+---
+
+## Technical Notes
+
+### Noita Lua API Key Functions
+
+```lua
+-- Entity management
+EntityLoad(filename, x, y)
+EntityKill(entity_id)
+EntitySetTransform(entity_id, x, y)
+EntityGetTransform(entity_id)
+EntityAddChild(parent, child)
+EntityRemoveFromParent(entity_id)
+
+-- Components
+EntityGetFirstComponentIncludingDisabled(entity_id, component_type)
+ComponentSetValue2(component_id, key, value)
+ComponentGetValue2(component_id, key)
+
+-- Inventory
+GameGetAllInventoryItems(entity_id)
+
+-- GUI
+GuiCreate()
+GuiStartFrame(gui)
+GuiImage(gui, id, x, y, sprite, alpha, scale, rotation)
+GuiButton(gui, id, x, y, text)
+GuiGetScreenDimensions(gui)
+
+-- Input
+InputIsKeyJustDown(key_code)
+InputIsMouseButtonDown(button)
+
+-- Networking (mod-specific)
+net.new_rpc_namespace()
+rpc.opts_reliable()
+rpc.opts_everywhere()
+```
+
+### Key Codes Reference
+- `18` = E (interact)
+- `42` = Left Shift
+- `1` = Escape
+
+### Material IDs for Indestructible Structures
+- `steel_static` - Cannot be destroyed by most means
+- `rock_static` - Similar to steel
+- Custom materials can be added in `materials.xml`
+
+---
+
+## Files to Create
+
+```
+quant.ew/
+├── data/entities/survival/
+│   ├── kammi_survival.xml
+│   ├── backpack.xml
+│   └── storage_chest.xml
+├── files/system/survival/
+│   ├── survival.lua
+│   ├── kammi_house.lua
+│   ├── backpack.lua
+│   ├── storage_chest.lua
+│   └── sprites/
+│       ├── backpack.png
+│       ├── chest.png
+│       ├── slot.png
+│       └── house/
+│           ├── wall.png
+│           └── door_open.png
+│           └── door_closed.png
+└── translations.csv (add survival mode strings)
+
+noita-proxy/
+├── src/lib.rs (modify)
+├── src/net.rs (modify)
+└── assets/lang/en-US/main.ftl (modify)
+```
+
+---
+
+## Testing Checklist
+
+- [ ] Survival mode toggle appears in proxy settings
+- [ ] Setting is correctly passed to Lua mod
+- [ ] Host receives Kammi item on spawn
+- [ ] House can be placed and is indestructible
+- [ ] Door opens and closes
+- [ ] Death creates backpack with spells
+- [ ] Wands drop on the ground
+- [ ] Player respawns at house
+- [ ] Backpack UI shows spell contents
+- [ ] Spells can be retrieved from backpack
+- [ ] Storage chest can be placed
+- [ ] Chest UI works correctly
+- [ ] Multiple players can access same chest
+- [ ] All features sync correctly in multiplayer
+- [ ] No crashes or memory leaks
+
+---
+
+## Development Tools Setup
+
+### Lua Type Definitions (AutoLuaAPI)
+
+For IDE autocomplete and type checking, download the Noita Lua API definitions:
+
+**Repository**: [NathanSnail/AutoLuaAPI](https://github.com/NathanSnail/AutoLuaAPI)
+
+**Setup for VS Code with Lua Language Server**:
+1. Install the "Lua" extension by sumneko
+2. Download `out.lua` from the repository
+3. Add to your workspace's `.vscode/settings.json`:
+```json
+{
+    "Lua.workspace.library": [
+        "path/to/out.lua"
+    ]
+}
+```
+
+**Key API Functions for Survival Mode**:
+```lua
+-- Entity Management
+EntityLoad(filename, x, y)                    -- Spawn backpack/chest entities
+EntityKill(entity_id)                         -- Clean up entities
+EntitySetTransform(entity_id, x, y, rotation) -- Teleport player to house
+EntityAddChild(parent, child)                 -- Add items to inventory
+EntityRemoveFromParent(entity_id)             -- Drop items from inventory
+
+-- Component Access  
+EntityGetFirstComponentIncludingDisabled(entity_id, "DamageModelComponent")
+ComponentSetValue2(component_id, "hp", value)
+ComponentGetValue2(component_id, "hp")
+
+-- Inventory
+GameGetAllInventoryItems(entity_id)           -- Get player's items
+
+-- Script Callbacks (LuaComponent)
+-- script_death(damage_type, message, responsible_entity, drop_items)
+-- script_interacting(who_interacted, entity_interacted, interactable_name)
+-- script_item_pickup(item, pickupper, item_name)
+```
+
+### XML Schema Definitions (noita_xml_xsd)
+
+For validating and autocompleting entity XML files:
+
+**Repository**: [NathanSnail/noita_xml_xsd](https://github.com/NathanSnail/noita_xml_xsd)
+
+**Setup for VS Code**:
+1. Install the "XML" extension by Red Hat
+2. Clone or download the XSD files
+3. Reference in your XML files:
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<Entity xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="path/to/entity.xsd">
+    <!-- Your entity definition -->
+</Entity>
+```
+
+**Key Components for Survival Mode**:
+- `DamageModelComponent` - For making structures indestructible
+- `ItemComponent` - For backpack/chest pickup behavior
+- `InteractableComponent` - For E-key interactions with chests
+- `VariableStorageComponent` - For storing spell data
+- `PhysicsBodyComponent` - For item physics
+- `LuaComponent` - For custom scripting
+
+---
+
+## Noita Wiki Modding Reference
+
+The [Noita Modding: Basics](https://noita.wiki.gg/wiki/Modding:_Basics) page is the central hub for all modding documentation. Key sections relevant to our survival mode:
+
+### Wiki Navigation Structure
+
+```
+Modding (Main Page)
+├── Modding: Basics          ← Start here for fundamentals
+│   ├── Directory Structure
+│   ├── init.lua & mod.xml
+│   ├── File Referencing
+│   └── Mod Restrictions
+├── Modding: Lua API         ← Function reference
+│   ├── Entity Functions
+│   ├── Component Functions
+│   ├── World Functions
+│   └── GUI Functions
+├── Modding: Components      ← XML component attributes
+│   ├── DamageModelComponent
+│   ├── ItemComponent
+│   ├── InteractableComponent
+│   └── LuaComponent
+├── Modding: Materials       ← Custom materials
+├── Modding: Pixel Scenes    ← For building structures
+├── Modding: Using CMake     ← Build automation
+└── Modding: Audio           ← Custom sounds
+```
+
+### Key Concepts from Modding: Basics
+
+**1. Mod Directory Structure**
+```
+myMod/
+├── data/           # Mirrors game data - for replacements
+├── files/          # Custom assets and scripts
+├── init.lua        # Entry point with game hooks
+└── mod.xml         # Mod metadata
+```
+
+**2. File Referencing Rules**
+```lua
+-- Files in data/ use partial paths
+dofile_once("data/scripts/lib/utilities.lua")
+
+-- Files in files/ require full mod path
+dofile_once("mods/quant.ew/files/system/survival/survival.lua")
+```
+
+**3. Lua Hooks (in init.lua)**
+```lua
+function OnModPreInit()     -- Before mod loads
+function OnModInit()        -- During mod load
+function OnModPostInit()    -- After mod loads
+function OnWorldInitialized() -- World created
+function OnPlayerSpawned(player_entity) -- Player spawned
+function OnPlayerDied(player_entity)    -- Player died
+function OnWorldPreUpdate() -- Before each frame
+function OnWorldPostUpdate() -- After each frame
+```
+
+**4. Entity-Component-System (ECS)**
+- Entities are containers (just IDs)
+- Components define behavior and data
+- Tags categorize entities for queries
+- Use `EntityGetWithTag()` for efficient queries
+
+### Relevant Wiki Pages for Survival Mode
+
+| Feature | Wiki Page | What We Learn |
+|---------|-----------|---------------|
+| House Structure | Modding: Pixel Scenes | How to create buildings using PNG images |
+| Indestructible Materials | Modding: Materials | Creating custom damage-immune materials |
+| Backpack/Chest | Modding: Components | ItemComponent, InteractableComponent setup |
+| Death System | Modding: Lua API | EntityLoad, EntityKill, inventory functions |
+| Custom UI | Modding: Lua API | Gui* functions for chest interface |
+| Spawning Items | Modding: Lua API | EntityLoad, EntityAddChild for inventory |
+
+### Pixel Scenes (for Kammi House)
+
+Pixel scenes let us create structures from PNG images where colors map to materials:
+
+```lua
+-- Load a pixel scene (PNG-based structure)
+LoadPixelScene(
+    "mods/quant.ew/files/system/survival/scenes/house.png",  -- visual
+    "mods/quant.ew/files/system/survival/scenes/house_materials.png", -- materials
+    x, y,
+    "", -- background image (optional)
+    true, -- skip biome checks
+    true  -- skip edge textures
+)
+```
+
+**Color to Material Mapping:**
+- Create a `_materials.png` where each pixel color maps to a material
+- Use indestructible materials like `steel_static` for walls
+- Leave gaps (transparent) for doors
+
+### Custom Materials (for indestructible house)
+
+We can create a custom indestructible material in `materials.xml`:
+
+```xml
+<Material
+    name="survival_house_wall"
+    ui_name="House Wall"
+    tags="[solid]"
+    density="2000"
+    durability="999999"
+    hp="999999"
+    cell_type="solid"
+    wang_color="FF808080"
+    gfx_glow="0"
+    liquid_static="1"
+/>
+```
+
+---
+
+## References
+
+- [Noita Wiki - Modding](https://noita.wiki.gg/wiki/Modding)
+- [Noita Wiki - Modding: Basics](https://noita.wiki.gg/wiki/Modding:_Basics) ⭐ Start here
+- [Noita Wiki - Kammi](https://noita.wiki.gg/wiki/Kammi)
+- [Entangled Worlds GitHub](https://github.com/IntQuant/noita_entangled_worlds)
+- [Noita API Documentation](https://github.com/IntQuant/noita_entangled_worlds/tree/master/docs)
+- [AutoLuaAPI - Lua Type Definitions](https://github.com/NathanSnail/AutoLuaAPI)
+- [noita_xml_xsd - XML Schemas](https://github.com/NathanSnail/noita_xml_xsd)
+

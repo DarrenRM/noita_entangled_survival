@@ -1,0 +1,410 @@
+# Development Environment Setup
+
+This guide explains how to set up your development environment for modifying the Noita Entangled Worlds mod with survival features.
+
+## Prerequisites
+
+### 1. Rust Toolchain (for Proxy Launcher)
+
+Install Rust from https://rustup.rs/
+
+After installation, add the 32-bit Windows target for the native extension:
+```powershell
+rustup target add i686-pc-windows-gnu
+```
+
+You'll also need MinGW-w64 for cross-compilation:
+- Download from: https://www.mingw-w64.org/downloads/
+- Or use MSYS2: `pacman -S mingw-w64-i686-gcc`
+
+### 2. Python 3 (for build scripts)
+
+Install Python 3.9+ from https://python.org
+
+### 3. VS Code Extensions (Recommended)
+
+Install these extensions for the best development experience:
+
+- **Lua** by sumneko - Lua language server with autocomplete
+- **XML** by Red Hat - XML validation and autocomplete
+- **rust-analyzer** - Rust language support
+- **Even Better TOML** - Cargo.toml support
+
+---
+
+## Lua Development Setup
+
+### AutoLuaAPI - Type Definitions
+
+The [AutoLuaAPI](https://github.com/NathanSnail/AutoLuaAPI) project provides complete type annotations for Noita's Lua API. This gives you:
+
+- ✅ Function autocomplete
+- ✅ Parameter hints
+- ✅ Return type information
+- ✅ Error detection for wrong types
+
+**Setup Steps:**
+
+1. Download `out.lua` from https://github.com/NathanSnail/AutoLuaAPI/blob/master/out.lua
+
+2. Create `.vscode/settings.json` in the project root:
+```json
+{
+    "Lua.workspace.library": [
+        "${workspaceFolder}/tools/noita_api"
+    ],
+    "Lua.diagnostics.globals": [
+        "np",
+        "ewext",
+        "ctx",
+        "util",
+        "net",
+        "constants",
+        "inventory_helper",
+        "player_fns",
+        "async",
+        "wait"
+    ],
+    "Lua.runtime.version": "LuaJIT",
+    "Lua.workspace.checkThirdParty": false
+}
+```
+
+3. Place `out.lua` in `tools/noita_api/out.lua`
+
+### Key API Functions Reference
+
+```lua
+-- ============ ENTITY FUNCTIONS ============
+
+-- Spawn an entity at position
+---@param filename string
+---@param x number?
+---@param y number?
+---@return entity_id
+EntityLoad(filename, x, y)
+
+-- Kill/remove an entity
+---@param entity_id entity_id
+EntityKill(entity_id)
+
+-- Check if entity exists
+---@param entity_id entity_id
+---@return boolean
+EntityGetIsAlive(entity_id)
+
+-- Get/Set entity position
+---@param entity_id entity_id
+---@return number x, number y, number rotation, number scale_x, number scale_y
+EntityGetTransform(entity_id)
+
+---@param entity_id entity_id
+---@param x number
+---@param y number
+---@param rotation number?
+---@param scale_x number?
+---@param scale_y number?
+EntitySetTransform(entity_id, x, y, rotation, scale_x, scale_y)
+
+-- Parent/child relationships
+EntityAddChild(parent_id, child_id)
+EntityRemoveFromParent(entity_id)
+EntityGetParent(entity_id)
+EntityGetAllChildren(entity_id) -- returns table or nil
+
+-- Tags
+EntityAddTag(entity_id, tag)
+EntityRemoveTag(entity_id, tag)
+EntityHasTag(entity_id, tag)
+EntityGetWithTag(tag) -- returns table of entity_ids
+EntityGetInRadiusWithTag(x, y, radius, tag)
+
+-- ============ COMPONENT FUNCTIONS ============
+
+-- Get first component of type
+---@param entity_id entity_id
+---@param component_type string
+---@param tag string?
+---@return component_id
+EntityGetFirstComponentIncludingDisabled(entity_id, component_type, tag)
+
+-- Get/Set component values
+ComponentGetValue2(component_id, key)
+ComponentSetValue2(component_id, key, value)
+
+-- Add component
+EntityAddComponent2(entity_id, component_type, {
+    key1 = value1,
+    key2 = value2,
+})
+
+-- ============ INVENTORY FUNCTIONS ============
+
+-- Get all items in player's inventory
+---@param entity_id entity_id
+---@return entity_id[]?
+GameGetAllInventoryItems(entity_id)
+
+-- ============ GUI FUNCTIONS ============
+
+GuiCreate()
+GuiDestroy(gui)
+GuiStartFrame(gui)
+GuiText(gui, x, y, text)
+GuiImage(gui, id, x, y, sprite_filename, alpha, scale, rotation)
+GuiButton(gui, id, x, y, text)
+GuiGetScreenDimensions(gui)
+GuiGetPreviousWidgetInfo(gui)
+
+-- ============ INPUT FUNCTIONS ============
+
+InputIsKeyDown(key_code)
+InputIsKeyJustDown(key_code)
+InputIsMouseButtonDown(button)
+InputGetMousePosOnScreen()
+
+-- ============ GAME STATE ============
+
+GameGetFrameNum()
+GamePrint(message)
+GameAddFlagRun(flag_name)
+GameHasFlagRun(flag_name)
+GameRemoveFlagRun(flag_name)
+
+-- Globals (persistent within run)
+GlobalsSetValue(key, value)
+GlobalsGetValue(key, default_value)
+```
+
+### Common Key Codes
+
+```lua
+-- Letters
+KEY_A = 4, KEY_B = 5, KEY_C = 6, KEY_D = 7, KEY_E = 8, KEY_F = 9
+-- etc.
+
+-- Common keys
+KEY_ESCAPE = 41
+KEY_RETURN = 40
+KEY_SPACE = 44
+KEY_LSHIFT = 225
+KEY_LCTRL = 224
+KEY_TAB = 43
+
+-- Mouse
+MOUSE_LEFT = 1
+MOUSE_RIGHT = 2
+MOUSE_MIDDLE = 3
+```
+
+---
+
+## XML Development Setup
+
+### noita_xml_xsd - Schema Definitions
+
+The [noita_xml_xsd](https://github.com/NathanSnail/noita_xml_xsd) project provides XSD schemas for Noita's XML files.
+
+**Benefits:**
+- ✅ XML autocomplete for components
+- ✅ Validation of attribute names and types
+- ✅ Documentation for all component properties
+
+**Setup Steps:**
+
+1. Clone or download: https://github.com/NathanSnail/noita_xml_xsd
+
+2. Configure VS Code XML extension to use the schemas
+
+3. Reference in your XML files:
+```xml
+<Entity tags="example_tag">
+    <!-- Components go here -->
+</Entity>
+```
+
+### Key Components for Survival Mode
+
+**ItemComponent** - Makes entity pickupable
+```xml
+<ItemComponent
+    item_name="$item_name"
+    play_pick_sound="1"
+    auto_pickup="0"
+    is_stackable="0"
+    custom_pickup_string="$pickup_hint"
+/>
+```
+
+**InteractableComponent** - E-key interaction
+```xml
+<InteractableComponent
+    name="my_interactable"
+    ui_text="$interaction_hint"
+    radius="20"
+/>
+```
+
+**VariableStorageComponent** - Store arbitrary data
+```xml
+<VariableStorageComponent
+    name="my_data"
+    value_string=""
+    value_int="0"
+    value_bool="false"
+    value_float="0.0"
+/>
+```
+
+**DamageModelComponent** - Health and damage
+```xml
+<DamageModelComponent
+    hp="100"
+    max_hp="100"
+    air_in_lungs="100"
+    materials_that_damage=""
+    materials_how_much_damage="0"
+/>
+```
+
+**PhysicsBodyComponent** - Physics behavior
+```xml
+<PhysicsBodyComponent
+    _tags="enabled_in_world"
+    allow_sleep="1"
+    is_kinematic="0"
+    auto_clean="0"
+/>
+```
+
+**LuaComponent** - Script hooks
+```xml
+<LuaComponent
+    script_source_file="mods/mymod/script.lua"
+    script_death="mods/mymod/on_death.lua"
+    script_damage_received="mods/mymod/on_damage.lua"
+    script_item_picked_up="mods/mymod/on_pickup.lua"
+    script_interacting="mods/mymod/on_interact.lua"
+/>
+```
+
+---
+
+## Building the Project
+
+### Quick Build (Lua changes only)
+
+If you only modified Lua files in `quant.ew/`, just copy the folder to your Noita mods directory:
+
+```powershell
+# Copy mod to Noita
+xcopy /E /Y "quant.ew" "%APPDATA%\..\LocalLow\Nolla_Games_Noita\mods\quant.ew\"
+```
+
+### Full Build (Rust changes)
+
+```powershell
+# 1. Build native extension (ewext)
+cd noita_entangled_worlds-master\noita_entangled_worlds-master\ewext
+cargo build --release --target=i686-pc-windows-gnu
+copy target\i686-pc-windows-gnu\release\ewext.dll ..\quant.ew\
+
+# 2. Build proxy launcher
+cd ..\noita-proxy
+cargo build --release
+
+# Output: target\release\noita_proxy.exe
+```
+
+### Testing
+
+1. Start the proxy: `noita-proxy\target\release\noita_proxy.exe`
+2. Create or join a lobby
+3. Launch Noita
+4. Enable the mod in Noita's mod menu
+5. Start a new game
+
+### Debugging
+
+- Enable debug mode in proxy settings
+- Check `%APPDATA%\..\LocalLow\Nolla_Games_Noita\logger.txt` for Lua errors
+- Use `print()` in Lua - output goes to logger.txt
+- Use `GamePrint()` for in-game messages
+
+---
+
+## Project Structure
+
+```
+noita-survival/
+├── noita_entangled_worlds-master/
+│   └── noita_entangled_worlds-master/
+│       ├── noita-proxy/          # Rust proxy launcher
+│       │   ├── src/
+│       │   │   ├── lib.rs        # Main app + settings
+│       │   │   └── net/
+│       │   │       └── proxy_opt.rs
+│       │   └── Cargo.toml
+│       ├── quant.ew/             # Lua mod
+│       │   ├── init.lua          # Main entry point
+│       │   ├── settings.lua      # In-game settings
+│       │   └── files/
+│       │       ├── core/         # Core utilities
+│       │       └── system/       # Feature modules
+│       │           └── survival/ # NEW: Our survival system
+│       └── ewext/                # Native Rust extension
+├── tools/
+│   └── noita_api/
+│       └── out.lua               # Lua type definitions
+├── SURVIVAL_MODE_IMPLEMENTATION_PLAN.md
+└── DEV_SETUP.md                  # This file
+```
+
+---
+
+## Useful Resources
+
+### Official Wiki (Primary Reference)
+- [Noita Wiki - Modding: Basics](https://noita.wiki.gg/wiki/Modding:_Basics) ⭐ **Start here**
+- [Noita Wiki - Modding](https://noita.wiki.gg/wiki/Modding) - Main modding hub
+- [Noita Wiki - Kammi](https://noita.wiki.gg/wiki/Kammi) - Reference for house item
+
+### Community Tools
+- [AutoLuaAPI](https://github.com/NathanSnail/AutoLuaAPI) - Lua type definitions for IDE autocomplete
+- [noita_xml_xsd](https://github.com/NathanSnail/noita_xml_xsd) - XML schemas for validation
+
+### Entangled Worlds Mod
+- [Entangled Worlds GitHub](https://github.com/IntQuant/noita_entangled_worlds) - Source code
+- [Noita Discord](https://discord.gg/noita) - #modding channel
+
+### Wiki Navigation Quick Reference
+
+The wiki has several key pages (navigate from Modding: Basics):
+
+| Page | URL | Purpose |
+|------|-----|---------|
+| Basics | `/wiki/Modding:_Basics` | Directory structure, init.lua, hooks |
+| Lua API | `/wiki/Modding:_Lua_API` | All Lua functions |
+| Components | `/wiki/Modding:_Components` | XML component attributes |
+| Materials | `/wiki/Modding:_Materials` | Custom material creation |
+| Pixel Scenes | `/wiki/Modding:_Pixel_Scenes` | Building structures from PNGs |
+| Using CMake | `/wiki/Modding:_Using_CMake` | Build automation |
+
+### Key Documentation for Survival Mode
+
+**For the House:**
+- Pixel Scenes - Create structure from PNG
+- Materials - Make walls indestructible
+- EntityLoad - Spawn the structure
+
+**For Backpack/Chest:**
+- ItemComponent - Make it pickupable
+- InteractableComponent - E-key interaction  
+- VariableStorageComponent - Store spell data
+- GUI functions - Custom inventory UI
+
+**For Death/Respawn:**
+- OnPlayerDied hook - Detect death
+- EntitySetTransform - Teleport to house
+- Inventory functions - Save/restore items
+
