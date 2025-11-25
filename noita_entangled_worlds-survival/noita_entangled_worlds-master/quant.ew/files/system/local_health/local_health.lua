@@ -337,6 +337,17 @@ local function player_died()
     if ctx.my_player.entity == nil then
         return
     end
+    
+    -- Survival mode hook
+    if ctx.proxy_opt.survival_mode then
+        local success, result = pcall(function()
+            return CrossCall("survival_handle_death", ctx.my_player.entity)
+        end)
+        if success and result then
+            return -- Survival mode handled the death
+        end
+    end
+
     if util.is_world_state_entity_like(ctx.my_player.entity) then
         util.log("Err: Current player is world state like.")
         return

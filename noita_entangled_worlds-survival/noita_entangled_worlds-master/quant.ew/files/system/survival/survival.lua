@@ -22,6 +22,15 @@ local survival_state = {
     chests = {},           -- track placed chests
 }
 
+-- Death/respawn state
+local RESPAWN_DELAY = 5.0  -- Seconds to wait before respawning
+local death_state = {
+    is_dead = false,
+    death_time = 0,
+    death_location = nil,  -- {x, y}
+    items_dropped = false,
+}
+
 -- ============================================================================
 -- INITIALIZATION
 -- ============================================================================
@@ -78,6 +87,11 @@ function module.handle_player_death(player_entity)
         return false  -- Let default death handling occur
     end
     
+    -- If already dead (in delay), don't do anything
+    if death_state.is_dead then
+        return true
+    end
+    
     -- Create dropped backpack with player's spells at death location
     if dropped_backpack then
         dropped_backpack.create_at_death(ctx.my_player, x, y)
@@ -86,18 +100,66 @@ function module.handle_player_death(player_entity)
     -- Drop wands on ground
     drop_wands_at_location(player_entity, x, y)
     
-    -- Teleport to spawn point
-    EntitySetTransform(player_entity, survival_state.spawn_point.x, survival_state.spawn_point.y)
+    -- Clear spell inventory (spells are in the backpack now)
+    clear_spell_inventory(player_entity)
     
-    -- Restore some health
+    -- Spawn ragdoll for visual feedback
+    LoadRagdoll("mods/quant.ew/files/system/player/tmp/" .. ctx.my_id .. "_ragdoll.txt", x, y)
+    
+    -- Enter death state (wait for respawn)
+    death_state.is_dead = true
+    death_state.death_time = GameGetFrameNum()
+    death_state.death_location = { x = x, y = y }
+    death_state.last_seconds_left = nil
+    
+    -- Hide player and disable controls
+    EntitySetComponentsWithTagEnabled(player_entity, "enabled_in_world", false)
+    EntitySetComponentsWithTagEnabled(player_entity, "enabled_in_hand", false)
+    EntitySetComponentsWithTagEnabled(player_entity, "enabled_in_inventory", false)
+    
+    local controls = EntityGetFirstComponentIncludingDisabled(player_entity, "ControlsComponent")
+    if controls then
+        ComponentSetValue2(controls, "enabled", false)
+    end
+    
+    -- Keep player alive but hidden
     local damage_model = EntityGetFirstComponentIncludingDisabled(player_entity, "DamageModelComponent")
     if damage_model then
         local max_hp = ComponentGetValue2(damage_model, "max_hp")
-        ComponentSetValue2(damage_model, "hp", max_hp * 0.5)  -- Respawn with 50% HP
+        ComponentSetValue2(damage_model, "hp", max_hp) -- Restore HP so they don't die while waiting
+        ComponentSetValue2(damage_model, "wait_for_kill_flag_on_death", true)
     end
     
-    -- Clear spell inventory (spells are in the backpack now)
-    clear_spell_inventory(player_entity)
+    GamePrint("You died! Respawning in " .. RESPAWN_DELAY .. " seconds...")
+    
+    return true  -- We handled the death
+end
+
+function module.respawn_player()
+    local player_entity = ctx.my_player.entity
+    if not player_entity or not EntityGetIsAlive(player_entity) then
+        return
+    end
+    
+    -- Re-enable player
+    EntitySetComponentsWithTagEnabled(player_entity, "enabled_in_world", true)
+    EntitySetComponentsWithTagEnabled(player_entity, "enabled_in_hand", true)
+    EntitySetComponentsWithTagEnabled(player_entity, "enabled_in_inventory", true)
+    
+    local controls = EntityGetFirstComponentIncludingDisabled(player_entity, "ControlsComponent")
+    if controls then
+        ComponentSetValue2(controls, "enabled", true)
+    end
+    
+    -- Teleport to spawn point
+    EntitySetTransform(player_entity, survival_state.spawn_point.x, survival_state.spawn_point.y)
+    
+    -- Restore health (50%)
+    local damage_model = EntityGetFirstComponentIncludingDisabled(player_entity, "DamageModelComponent")
+    if damage_model then
+        local max_hp = ComponentGetValue2(damage_model, "max_hp")
+        ComponentSetValue2(damage_model, "hp", max_hp * 0.5)
+    end
     
     -- Give starter wand
     give_starter_wand(player_entity)
@@ -107,7 +169,7 @@ function module.handle_player_death(player_entity)
     
     GamePrint("You respawned at base! Your items are at death location.")
     
-    return true  -- We handled the death
+    death_state.is_dead = false
 end
 
 -- ============================================================================
@@ -219,6 +281,35 @@ end
 -- ============================================================================
 
 function module.on_world_update()
+    -- Handle death delay and respawn
+    if death_state.is_dead then
+        local current_frame = GameGetFrameNum()
+        local frames_passed = current_frame - death_state.death_time
+        local frames_delay = RESPAWN_DELAY * 60
+        
+        -- Display countdown
+        if frames_passed < frames_delay then
+            local seconds_left = math.ceil((frames_delay - frames_passed) / 60)
+            
+            -- Only print when second changes
+            if seconds_left ~= death_state.last_seconds_left then
+                GamePrint("Respawning in " .. seconds_left .. "...")
+                death_state.last_seconds_left = seconds_left
+            end
+            
+            -- Keep player position at death location (prevent falling endlessly if physics glitch)
+            if death_state.death_location then
+                EntitySetTransform(ctx.my_player.entity, death_state.death_location.x, death_state.death_location.y)
+            end
+            
+            return -- Skip other updates while dead
+        else
+            -- Time to respawn
+            module.respawn_player()
+            return
+        end
+    end
+
     -- Update kammi house (handles placement detection and E key entry/exit)
     if kammi_house then
         kammi_house.on_world_update()
