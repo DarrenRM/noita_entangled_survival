@@ -38,10 +38,10 @@ desktop.ini
 noitadata-main/
 
 # Build outputs (we'll build these ourselves)
-noita_entangled_worlds-master/noita_entangled_worlds-master/noita-proxy/target/
-noita_entangled_worlds-master/noita_entangled_worlds-master/ewext/target/
-noita_entangled_worlds-master/noita_entangled_worlds-master/noita_api/target/
-noita_entangled_worlds-master/noita_entangled_worlds-master/shared/target/
-noita_entangled_worlds-master/noita_entangled_worlds-master/blob_guy/target/
-noita_entangled_worlds-master/noita_entangled_worlds-master/extra/malloc_probe/target/
+noita_entangled_worlds-survival/noita_entangled_worlds-master/noita-proxy/target/
+noita_entangled_worlds-survival/noita_entangled_worlds-master/ewext/target/
+noita_entangled_worlds-survival/noita_entangled_worlds-master/noita_api/target/
+noita_entangled_worlds-survival/noita_entangled_worlds-master/shared/target/
+noita_entangled_worlds-survival/noita_entangled_worlds-master/blob_guy/target/
+noita_entangled_worlds-survival/noita_entangled_worlds-master/extra/malloc_probe/target/
 
