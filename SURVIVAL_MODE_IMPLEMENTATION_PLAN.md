@@ -379,14 +379,26 @@ Teammates must kill to revive
 ```
 Player HP <= 0
     ↓
-survival_player_died() called
+survival_handle_death() called (hooks into local_health.lua)
     ↓
-1. Serialize inventory (wands + spells)
-2. Spawn dropped backpack entity at death location
-3. Drop wands on ground near dropped backpack
-4. Teleport player to Kammi house
-5. Restore player with default loadout
-6. Sync across network
+1. Check if Survival Mode is enabled
+2. Spawn ragdoll at death location (visual death)
+3. Enter "Dead State":
+   - Make player invisible (hide sprites)
+   - Make player invulnerable (DamageModel protected)
+   - Disable controls and collision
+   - Restore HP to max (to prevent engine killing)
+4. Create dropped backpack with spells
+5. Drop wands on ground
+6. Display "Respawning in 5s..." countdown
+7. Wait 5 seconds
+    ↓
+Respawn:
+1. Teleport to Kammi house
+2. Restore visuals and controls
+3. Set HP to 50%
+4. Give starter wand
+5. Sync across network
 ```
 
 ### Dropped Backpack Entity
