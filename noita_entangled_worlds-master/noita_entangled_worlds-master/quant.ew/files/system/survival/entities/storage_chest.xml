@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- Storage Chest Entity - Placeable chest for storing spells -->
+<!-- Uses the game's chest sprite (data/buildings_gfx/chest_random.png) -->
 <Entity 
     name="survival_chest"
     tags="survival_chest,teleportable_NOT,prop">
@@ -8,12 +9,13 @@
         name="Storage Chest"
     />
     
+    <!-- Use the chest sprite from game assets -->
     <SpriteComponent
         _tags="enabled_in_world"
         image_file="data/buildings_gfx/chest_random.png"
         z_index="5"
-        offset_x="16"
-        offset_y="16"
+        offset_x="12"
+        offset_y="12"
     />
     
     <InteractableComponent

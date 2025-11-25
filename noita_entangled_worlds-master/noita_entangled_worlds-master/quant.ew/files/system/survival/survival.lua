@@ -219,7 +219,21 @@ end
 -- ============================================================================
 
 function module.on_world_update()
-    -- Check for interaction key (E) near chests/backpacks
+    -- Update kammi house (handles placement detection and E key entry/exit)
+    if kammi_house then
+        kammi_house.on_world_update()
+        
+        -- Sync spawn point from kammi_house
+        local house_spawn = kammi_house.get_spawn_point()
+        if house_spawn and not survival_state.house_placed then
+            survival_state.house_placed = true
+            survival_state.spawn_point = house_spawn
+            GameAddFlagRun("survival_house_placed")
+        end
+    end
+    
+    -- Check for interaction key (E) near chests/dropped backpacks
+    -- Note: Kammi house entry/exit is handled in kammi_house.on_world_update
     local interact_key = 18  -- E key
     
     if InputIsKeyJustDown(interact_key) then

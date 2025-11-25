@@ -47,9 +47,9 @@ function dropped_backpack.create_at_death(player_data, x, y)
         EntitySetTransform(bp_entity, x, y)
         EntityAddTag(bp_entity, "survival_dropped_backpack")
         
-        -- Add visual
+        -- Add visual (use stash sprite from game assets)
         EntityAddComponent2(bp_entity, "SpriteComponent", {
-            image_file = "data/ui_gfx/items/goldnugget.png",  -- placeholder
+            image_file = "data/buildings_gfx/stash.png",
             z_index = 10,
         })
         
@@ -425,8 +425,9 @@ function rpc.dropped_backpack_created(x, y, spell_data, owner_name)
         EntitySetTransform(bp, x, y)
         EntityAddTag(bp, "survival_dropped_backpack")
         
+        -- Use stash sprite from game assets
         EntityAddComponent2(bp, "SpriteComponent", {
-            image_file = "data/ui_gfx/items/goldnugget.png",
+            image_file = "data/buildings_gfx/stash.png",
             z_index = 10,
         })
         

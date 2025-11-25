@@ -119,24 +119,30 @@ In the settings editor, add after the game mode selection:
 
 ```
 quant.ew/files/system/survival/
-├── survival.lua              # Main survival module
-├── kammi_house.lua           # House placement and management
-├── dropped_backpack.lua      # Dropped backpack system (on death)
-├── storage_chest.lua         # Placeable chests
+├── survival.lua                # Main survival module
+├── kammi_house.lua             # House detection and entry/exit system
+├── dropped_backpack.lua        # Dropped backpack system (on death)
+├── dropped_backpack_interact.lua  # Interaction script for dropped backpack
+├── storage_chest.lua           # Placeable chests
+├── chest_interact.lua          # Interaction script for placed chests
+├── chest_place.lua             # Script for placing chest item
 └── entities/
-    ├── dropped_backpack.xml  # Dropped backpack entity
-    ├── storage_chest.xml     # Chest entity
-    ├── indestructible_wall.xml
-    └── door.xml
-
-quant.ew/data/entities/survival/
-├── kammi_house.xml           # Modified Kammi
-├── house_door.xml
-└── sprites/
-    ├── dropped_backpack.png
-    ├── chest.png
-    └── door.png
+    ├── dropped_backpack.xml    # Dropped backpack entity (uses data/buildings_gfx/stash.png)
+    ├── storage_chest.xml       # Placed chest entity (uses data/buildings_gfx/chest_random.png)
+    └── chest_item.xml          # Chest item that can be carried and placed
 ```
+
+### Game Assets Used
+
+We leverage existing Noita game assets (found in `data/` folder, documented in noitadata repo):
+
+| Asset | Path | Usage |
+|-------|------|-------|
+| Stash | `data/buildings_gfx/stash.png` | Dropped backpack sprite |
+| Chest | `data/buildings_gfx/chest_random.png` | Storage chest sprite |
+| Kammi | `data/entities/items/pickup/yourshop/yourshop_yourkammi.xml` | House item (from game) |
+
+**Resource:** [NathanSnail/noitadata](https://github.com/NathanSnail/noitadata) - Game data files including sprites
 
 ### Module Registration
 
@@ -155,75 +161,102 @@ end
 
 ### Concept
 
-- Host receives Kammi item on spawn
-- When placed, creates an indestructible structure
-- Has a door that can be opened/closed via interaction
+- Host receives the actual Kammi item from the game on spawn
+- When thrown/placed, the game spawns its complete house structure
+- Players press **E near the house** to enter (teleport inside)
+- Players press **E while inside** to exit (teleport to entrance)
+- No custom door sprite needed - uses teleportation instead
 - Serves as respawn point for all players
 
-### Entity Design
+### Using the Game's Kammi Item
 
-**`quant.ew/data/entities/survival/kammi_survival.xml`**
+Instead of creating a custom house, we leverage the game's existing Kammi item:
+- Path: `data/entities/items/pickup/yourshop/yourshop_yourkammi.xml`
+- When thrown, Kammi spawns a complete building structure
+- We detect when this happens and register the house position
 
-```xml
-<Entity name="kammi_survival" tags="survival_house,teleport_target">
-    <!-- Base house sprite (indestructible background) -->
-    <SpriteComponent
-        image_file="mods/quant.ew/files/system/survival/sprites/house.png"
-        z_index="-100"
-    />
-    
-    <!-- Collision for walls (indestructible) -->
-    <PhysicsBody2Component
-        is_kinematic="1"
-        destroy_body_if_entity_destroyed="0"
-    />
-    
-    <!-- PixelScene for the actual structure -->
-    <PixelSceneComponent
-        pixel_scene="mods/quant.ew/files/system/survival/scenes/house.png"
-        material_file="mods/quant.ew/files/system/survival/scenes/house_materials.png"
-    />
-    
-    <!-- Script for door management -->
-    <LuaComponent
-        script_source_file="mods/quant.ew/files/system/survival/kammi_house.lua"
-    />
-</Entity>
-```
+### Entry/Exit System
 
-### House Materials Strategy
-
-To make the house indestructible:
-1. Use a custom material (modify `materials.xml`) that is immune to damage
-2. OR use the `PhysicsBody2Component` with `is_kinematic="1"` for structure
-3. The walls should use a material like `steel_static` or a custom invulnerable material
-
-### Door Mechanics
+**Simplified approach using teleportation:**
 
 ```lua
 -- kammi_house.lua
-local house = {}
+local house_state = {
+    placed = false,
+    entity = nil,
+    position = nil,       -- {x, y} - house center
+    exterior_pos = nil,   -- {x, y} - entrance (outside)
+    interior_pos = nil,   -- {x, y} - inside the house
+    player_inside = false,
+}
 
--- Door state management
-local door_open = false
+local INTERACT_RADIUS = 50
 
-function house.toggle_door(entity)
-    door_open = not door_open
-    if door_open then
-        -- Remove collision for door area
-        -- Spawn open door sprite
+function kammi_house.check_interaction()
+    -- Check if E key pressed
+    if not InputIsKeyJustDown(18) then  -- E key
+        return
+    end
+    
+    local px, py = EntityGetTransform(ctx.my_player.entity)
+    
+    if house_state.player_inside then
+        -- Player is inside - check if near exit point to leave
+        local dist = get_distance(px, py, house_state.interior_pos)
+        if dist < INTERACT_RADIUS then
+            kammi_house.exit_house()
+        end
     else
-        -- Add collision for door area
-        -- Spawn closed door sprite
+        -- Player is outside - check if near house to enter
+        local dist = get_distance(px, py, house_state.position)
+        if dist < INTERACT_RADIUS then
+            kammi_house.enter_house()
+        end
     end
 end
 
--- Interaction handler
-util.add_cross_call("survival_door_interact", function(player_entity)
-    house.toggle_door()
-    rpc.sync_door_state(door_open)
-end)
+function kammi_house.enter_house()
+    EntitySetTransform(ctx.my_player.entity, 
+        house_state.interior_pos.x, house_state.interior_pos.y)
+    house_state.player_inside = true
+    GamePrint("Entered base. Press E to exit.")
+end
+
+function kammi_house.exit_house()
+    EntitySetTransform(ctx.my_player.entity, 
+        house_state.exterior_pos.x, house_state.exterior_pos.y)
+    house_state.player_inside = false
+    GamePrint("Exited base.")
+end
 ```
+
+### House Detection
+
+When the Kammi item is used, the game spawns building entities. We detect this:
+
+```lua
+function kammi_house.check_for_placed_house()
+    if house_state.placed then return end
+    
+    -- Look for Kammi building entities
+    local buildings = EntityGetWithTag("yourshop_house") or {}
+    local teleport_targets = EntityGetWithTag("yourshop_teleport") or {}
+    
+    -- If found, register the house position
+    if #buildings > 0 or #teleport_targets > 0 then
+        local house = buildings[1] or teleport_targets[1]
+        local hx, hy = EntityGetTransform(house)
+        kammi_house.register_house(hx, hy, house)
+    end
+end
+```
+
+### House Indestructibility
+
+The game's Kammi house already has solid walls. The structure is:
+- Built with game materials that have physics properties
+- We can optionally add `cell_stationary_box` or similar indestructible materials
+- The important thing is the respawn point and teleport system work
 
 ---
 
@@ -258,12 +291,15 @@ survival_player_died() called
 
 ### Dropped Backpack Entity
 
+**Uses game's stash sprite:** `data/buildings_gfx/stash.png`
+
 **`quant.ew/files/system/survival/entities/dropped_backpack.xml`**
 
 ```xml
 <Entity tags="survival_dropped_backpack,interactable,item_physics">
+    <!-- Uses the stash sprite from game assets (see noitadata repo) -->
     <SpriteComponent
-        image_file="mods/quant.ew/files/system/survival/sprites/dropped_backpack.png"
+        image_file="data/buildings_gfx/stash.png"
         z_index="10"
     />
     
