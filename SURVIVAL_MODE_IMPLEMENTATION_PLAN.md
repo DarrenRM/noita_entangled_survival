@@ -28,6 +28,15 @@
 - [x] **Holy Mountain Upgrades** - Castle statue spawns in Holy Mountains with upgrade shop
 - [x] **Late Joiner Sync** - Non-host players request full state from host on join
 - [x] **Wand Firing Fix** - Fixed `enabled_in_hand` tag issue after respawn
+- [x] **Multiple Kammi Tracking** - All purchased Kammis properly tracked for relocation
+- [x] **Inventory Full Check** - Kammi only goes in item slots (4-7), prevents overflow
+- [x] **Holy Mountain Deposit Zone** - Configurable zone to the left of statue for item deposits
+- [x] **Stain Clearing** - Recursive clearing of stains on player and children (cape) on death/respawn
+- [x] **Death Visual Hiding** - Player fully invisible (alpha=0) during death countdown
+- [x] **Damage Number Suppression** - `ui_report_damage` disabled during death
+- [x] **Side-by-Side UI** - Base storage and dropped backpack UIs position side-by-side when both open
+- [x] **Multi-Item Take** - UI stays open after taking items, allowing multiple withdrawals
+- [x] **Empty Backpack Cleanup** - Periodic cleanup removes orphaned empty backpack entities
 
 ### 📋 Not Started
 - [ ] **Polish** - Better sprites, sounds, balance
@@ -51,6 +60,11 @@
 - **Wand enabled_in_hand**: Must be enabled for active wand to fire; game manages this on weapon swap
 - **Holy Mountain detection**: Scan for `temple_statue_01` entities to find HM locations
 - **rock_box2d material**: Used by Holy Mountain props, has 30k HP
+- **Quick inventory slots**: Slots 0-3 are for wands, slots 4-7 are for items (Kammi is an item)
+- **SpriteStainsComponent**: Visual stains separate from status effects, need to reset component
+- **VerletPhysicsComponent**: Used by cape, must disable to hide cape during death
+- **ui_report_damage**: DamageModelComponent field to suppress damage number display
+- **Side-by-side UI**: Check if other UI is open and offset panel_x accordingly
 
 ---
 

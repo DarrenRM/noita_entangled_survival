@@ -14,6 +14,13 @@ local rpc = net.new_rpc_namespace()
 
 local dropped_backpack = {}
 
+-- Reference to base_storage module for side-by-side UI
+local base_storage_module = nil
+
+function dropped_backpack.set_base_storage(bs)
+    base_storage_module = bs
+end
+
 -- Track all active backpacks (by GID)
 -- Format: { [gid] = { entity = id, x = x, y = y, spell_data = "...", owner_name = "..." } }
 local active_backpacks = {}
@@ -124,6 +131,18 @@ local function get_backpack_gid(entity)
 end
 
 -- ============================================================================
+-- HELPER FUNCTIONS (must be defined before use)
+-- ============================================================================
+
+-- Count entries in a table (pairs-based tables don't have # length)
+local function count_table_entries(t)
+    if not t then return 0 end
+    local count = 0
+    for _ in pairs(t) do count = count + 1 end
+    return count
+end
+
+-- ============================================================================
 -- PERSISTENCE (Save/Load backpacks to Globals)
 -- ============================================================================
 
@@ -179,14 +198,7 @@ local function save_backpacks_to_globals()
     local data_str = serialize_backpacks_for_persistence()
     GlobalsSetValue("survival_dropped_backpacks", data_str)
     GlobalsSetValue("survival_dropped_backpacks_next_gid", tostring(next_gid))
-    print("[Survival] Saved " .. table_count(active_backpacks) .. " dropped backpacks to persistence")
-end
-
--- Helper to count table entries
-local function table_count(t)
-    local count = 0
-    for _ in pairs(t) do count = count + 1 end
-    return count
+    print("[Survival] Saved " .. count_table_entries(active_backpacks) .. " dropped backpacks to persistence")
 end
 
 -- Load backpacks from Globals and spawn entities (host only)
@@ -229,7 +241,7 @@ local function load_backpacks_from_globals()
             end
         end
         
-        print("[Survival] Loaded " .. table_count(active_backpacks) .. " dropped backpacks from persistence")
+        print("[Survival] Loaded " .. count_table_entries(active_backpacks) .. " dropped backpacks from persistence")
         return true
     end
     return false
@@ -517,6 +529,13 @@ function dropped_backpack.take_spell(slot_index)
     local player_entity = ctx.my_player.entity
     local x, y = EntityGetTransform(player_entity)
     
+    -- Check for empty slot BEFORE creating the entity
+    local empty_slot = find_empty_spell_slot(player_entity)
+    if not empty_slot then
+        GamePrint("Spell inventory full!")
+        return false
+    end
+    
     local spell_entity = nil
     
     -- If this is an action card (has action_id), use CreateItemActionEntity
@@ -542,8 +561,6 @@ function dropped_backpack.take_spell(slot_index)
                 
                 local item_comp = EntityGetFirstComponentIncludingDisabled(spell_entity, "ItemComponent")
                 if item_comp then
-                    -- Find an empty slot (starting from 0,0)
-                    local empty_slot = find_empty_spell_slot(player_entity)
                     ComponentSetValue2(item_comp, "inventory_slot", empty_slot.x, empty_slot.y)
                     ComponentSetValue2(item_comp, "has_been_picked_by_player", true)
                     print("[Survival] Placed in inventory slot " .. empty_slot.x .. ", " .. empty_slot.y)
@@ -588,15 +605,23 @@ function dropped_backpack.take_spell(slot_index)
         GamePrint("Retrieved: " .. display_name)
         
         -- Check if backpack is now empty
-        if #open_backpack_spells == 0 then
-            print("[Survival] Backpack emptied, destroying entity")
+        if open_backpack_spells and #open_backpack_spells == 0 then
+            print("[Survival] Backpack emptied, destroying entity. GID=" .. tostring(gid))
+            print("[Survival] open_backpack_entity=" .. tostring(open_backpack_entity))
             
-            -- Notify all players to destroy
+            -- Store reference before closing UI
+            local entity_to_kill = open_backpack_entity
+            
+            -- Notify all players to destroy via RPC
             if gid then
+                print("[Survival] Calling rpc.backpack_destroyed with GID: " .. gid)
                 rpc.backpack_destroyed(gid)
-            else
-                -- Fallback: just kill locally
-                EntityKill(open_backpack_entity)
+            end
+            
+            -- ALSO kill the entity we have open directly (in case RPC tracking is out of sync)
+            if entity_to_kill and EntityGetIsAlive(entity_to_kill) then
+                print("[Survival] Direct kill of open_backpack_entity: " .. tostring(entity_to_kill))
+                EntityKill(entity_to_kill)
             end
             
             dropped_backpack.close()
@@ -659,7 +684,7 @@ function find_empty_spell_slot(player_entity)
         end
     end
     
-    -- Find first empty slot
+    -- Find first empty slot (spell inventory is 16x4 = 64 slots)
     for y = 0, 3 do
         for x = 0, 15 do
             if not used_slots[y * 16 + x] then
@@ -668,7 +693,8 @@ function find_empty_spell_slot(player_entity)
         end
     end
     
-    return { x = 0, y = 0 }  -- Fallback
+    -- No empty slot found - inventory is full!
+    return nil
 end
 
 function update_backpack_storage()
@@ -725,9 +751,18 @@ function dropped_backpack.render_ui()
     local panel_w = grid_w + 20
     local panel_h = header_h + grid_h + footer_h + 10
     
-    -- Center the panel
-    local panel_x = (screen_w - panel_w) / 2
+    -- Position the panel - if base_storage UI is also open, position on RIGHT side
+    local panel_x
     local panel_y = (screen_h - panel_h) / 2
+    local side_by_side_gap = 10
+    
+    if base_storage_module and base_storage_module.is_open() then
+        -- Position on RIGHT side of screen center
+        panel_x = (screen_w / 2) + side_by_side_gap
+    else
+        -- Center the panel normally
+        panel_x = (screen_w - panel_w) / 2
+    end
     
     -- Background panel (higher Z = behind)
     GuiZSetForNextWidget(gui, 20)
@@ -795,7 +830,9 @@ function dropped_backpack.render_ui()
                 if clicked then
                     print("[Survival] Taking spell from slot " .. current_slot)
                     dropped_backpack.take_spell(current_slot)
-                    return  -- Return to refresh UI
+                    -- Don't close UI - allows taking multiple items
+                    -- UI will auto-close when backpack is empty (handled in take_spell)
+                    return  -- Return to refresh UI on next frame
                 end
                 
                 -- Track hovered spell for tooltip
@@ -996,27 +1033,64 @@ end
 rpc.opts_reliable()
 rpc.opts_everywhere()
 function rpc.backpack_destroyed(gid)
+    print("[Survival] rpc.backpack_destroyed called with GID: " .. tostring(gid))
+    
+    -- Debug: list all active backpacks
+    print("[Survival] Active backpacks count: " .. count_table_entries(active_backpacks))
+    for k, v in pairs(active_backpacks) do
+        print("[Survival]   - GID: " .. tostring(k) .. " entity: " .. tostring(v.entity))
+    end
+    
     local backpack_data = active_backpacks[gid]
     if backpack_data then
+        print("[Survival] Found backpack data for GID: " .. gid .. ", entity: " .. tostring(backpack_data.entity))
+        
         -- Kill entity if it exists
         if backpack_data.entity and EntityGetIsAlive(backpack_data.entity) then
+            print("[Survival] Killing backpack entity: " .. tostring(backpack_data.entity))
             EntityKill(backpack_data.entity)
+            
+            -- Double-check it's dead
+            if EntityGetIsAlive(backpack_data.entity) then
+                print("[Survival] WARNING: Entity still alive after EntityKill!")
+            else
+                print("[Survival] Entity confirmed dead")
+            end
+        else
+            print("[Survival] Entity already dead or nil (entity=" .. tostring(backpack_data.entity) .. ")")
         end
         
         -- Close UI if this backpack was open
         if open_backpack_entity and backpack_data.entity == open_backpack_entity then
+            print("[Survival] Closing open backpack UI")
             dropped_backpack.close()
         end
         
         -- Remove from tracking
         active_backpacks[gid] = nil
+        print("[Survival] Removed GID from active_backpacks")
         
         -- Host saves to persistence
         if ctx.is_host then
             save_backpacks_to_globals()
         end
         
-        print("[Survival] Backpack GID " .. gid .. " destroyed")
+        print("[Survival] Backpack GID " .. gid .. " destroyed successfully")
+    else
+        print("[Survival] WARNING: No backpack data found for GID: " .. tostring(gid))
+        
+        -- Fallback: try to find and kill any backpack entity at this position
+        -- This handles cases where tracking got out of sync
+        local all_backpacks = EntityGetWithTag("survival_dropped_backpack") or {}
+        print("[Survival] Found " .. #all_backpacks .. " backpack entities in world")
+        for _, bp in ipairs(all_backpacks) do
+            local bp_gid = get_backpack_gid(bp)
+            print("[Survival]   - Entity " .. tostring(bp) .. " has GID: " .. tostring(bp_gid))
+            if bp_gid == gid then
+                print("[Survival] Found matching entity by GID scan, killing it")
+                EntityKill(bp)
+            end
+        end
     end
 end
 
@@ -1130,13 +1204,10 @@ function dropped_backpack.check_proximity()
         end
         
         if closest_backpack then
-            -- Check if a vanilla item is closer
-            local vanilla_dist = get_closest_vanilla_item_distance(px, py)
-            if vanilla_dist < closest_backpack_dist then
-                -- Vanilla item is closer, don't show our prompt
-                return false
-            end
-            
+            -- Note: We don't check vanilla item distance here because:
+            -- 1. Dropped wands are always near the backpack (from death)
+            -- 2. Player can pick up wands with vanilla E, then use our E for backpack
+            -- 3. Our prompt appears slightly lower so they don't fully overlap
             nearby_backpack = closest_backpack
             show_prompt = true
             return true
@@ -1179,19 +1250,65 @@ function dropped_backpack.render_prompt()
     local x = (screen_w - text_w) / 2
     local y = screen_h - 30
     
-    -- Draw a semi-transparent background
+    -- Draw a semi-transparent background (NonInteractive so it doesn't block mouse clicks)
     GuiZSetForNextWidget(gui, -50)
+    GuiOptionsAddForNextWidget(gui, 2)  -- GUI_OPTION.NonInteractive
     GuiImageNinePiece(gui, 9000, x - 5, y - 2, text_w + 10, text_h + 4, 0.7,
         "data/ui_gfx/decorations/9piece0_gray.png", "data/ui_gfx/decorations/9piece0_gray.png")
     
-    -- Draw the text
+    -- Draw the text (NonInteractive so it doesn't block mouse clicks)
     GuiZSetForNextWidget(gui, -51)
+    GuiOptionsAddForNextWidget(gui, 2)  -- GUI_OPTION.NonInteractive
     GuiText(gui, x, y, text)
 end
 
 -- Get the nearby backpack (for opening via E key)
 function dropped_backpack.get_nearby_backpack()
     return nearby_backpack
+end
+
+-- Cleanup function - removes any empty backpack entities that weren't properly destroyed
+-- This is a safety net for sync issues
+local last_cleanup_frame = 0
+local CLEANUP_INTERVAL = 120  -- Every 2 seconds
+
+function dropped_backpack.cleanup_empty_backpacks()
+    local current_frame = GameGetFrameNum()
+    if current_frame - last_cleanup_frame < CLEANUP_INTERVAL then
+        return
+    end
+    last_cleanup_frame = current_frame
+    
+    -- Find all backpack entities in the world
+    local all_backpacks = EntityGetWithTag("survival_dropped_backpack") or {}
+    
+    for _, bp in ipairs(all_backpacks) do
+        if EntityGetIsAlive(bp) then
+            -- Check if this backpack has any spells
+            local spell_data = ""
+            local all_storage = EntityGetComponentIncludingDisabled(bp, "VariableStorageComponent") or {}
+            for _, comp in ipairs(all_storage) do
+                local name = ComponentGetValue2(comp, "name")
+                if name == "spell_data" then
+                    spell_data = ComponentGetValue2(comp, "value_string") or ""
+                    break
+                end
+            end
+            
+            -- If spell_data is empty, this backpack should be destroyed
+            if spell_data == "" then
+                print("[Survival] Cleanup: Found empty backpack entity " .. tostring(bp) .. ", destroying")
+                EntityKill(bp)
+                
+                -- Also remove from active_backpacks if tracked
+                local gid = get_backpack_gid(bp)
+                if gid and active_backpacks[gid] then
+                    active_backpacks[gid] = nil
+                    print("[Survival] Cleanup: Removed GID " .. gid .. " from tracking")
+                end
+            end
+        end
+    end
 end
 
 return dropped_backpack

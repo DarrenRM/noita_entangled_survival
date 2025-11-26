@@ -132,8 +132,13 @@ function base_upgrades.give_relocate_kammi()
     
     -- Use kammi_house.give_to_player with is_relocation = true
     -- This properly tracks the Kammi and handles all the inventory logic
+    -- It returns false if inventory is full
     if kammi_house then
-        kammi_house.give_to_player(player_entity, true)  -- true = is_relocation
+        local success = kammi_house.give_to_player(player_entity, true)  -- true = is_relocation
+        if not success then
+            -- Inventory full or other error - give_to_player already showed the message
+            return false
+        end
         return true
     else
         print("[Survival] ERROR: kammi_house module not available")

@@ -12,6 +12,7 @@ local base_storage = {}
 -- Reference to other modules (set by survival.lua)
 local kammi_house = nil
 local base_upgrades = nil
+local dropped_backpack_module = nil  -- Reference to dropped_backpack for side-by-side UI
 
 -- Storage state (persists per session, synced across players)
 -- MUST be defined before functions that use it
@@ -109,6 +110,10 @@ function base_storage.set_base_upgrades(bu)
     base_upgrades = bu
 end
 
+function base_storage.set_dropped_backpack(db)
+    dropped_backpack_module = db
+end
+
 -- Initialize storage (load from persistence or request sync)
 function base_storage.initialize()
     if ctx.is_host then
@@ -192,6 +197,43 @@ local function init_spell_lookup()
         end
         print("[Survival] Base storage: Spell lookup initialized with " .. #actions .. " spells")
     end
+end
+
+-- Get a friendly display name for an item (uses spell_lookup for spells)
+local function get_friendly_name(item_data)
+    if not item_data then return "Item" end
+    
+    -- For spells, use spell_lookup to get the proper name
+    if item_data.item_type == "spell" and item_data.action_id and item_data.action_id ~= "" then
+        init_spell_lookup()
+        local lookup = spell_lookup[item_data.action_id]
+        if lookup and lookup.name then
+            -- Translate if it's a localization key (starts with $)
+            local name = lookup.name
+            if name:sub(1,1) == "$" then
+                name = GameTextGetTranslatedOrNot(name)
+            end
+            return name
+        end
+        -- Fallback to action_id if lookup fails
+        return item_data.action_id
+    end
+    
+    -- For potions, show material name
+    if item_data.material and item_data.material ~= "" then
+        local mat_name = GameTextGetTranslatedOrNot("$mat_" .. item_data.material)
+        if mat_name and mat_name ~= "" and mat_name ~= "$mat_" .. item_data.material then
+            return "Flask of " .. mat_name
+        end
+    end
+    
+    -- For other items, use item_name and translate if needed
+    local display_name = item_data.item_name or "Item"
+    if display_name:sub(1,1) == "$" then
+        display_name = GameTextGetTranslatedOrNot(display_name)
+    end
+    
+    return display_name
 end
 
 -- Get spells that can spawn at a given tier
@@ -378,6 +420,77 @@ function base_storage.check_for_deposits()
     end
 end
 
+-- Check for deposits at an arbitrary position (used by Holy Mountain statue)
+-- deposit_pos: {x, y} - center position for deposit zone
+-- zone_size: optional table with:
+--   w: width of zone (default 150)
+--   h: height of zone (default 50)
+--   offset_x: x offset from center (default 0) - positive = zone shifted right
+--   offset_y: y offset from center (default 0) - positive = zone shifted down
+function base_storage.check_for_deposits_at_position(deposit_pos, zone_size)
+    if not deposit_pos then return end
+    
+    local current_frame = GameGetFrameNum()
+    if current_frame - last_deposit_check < DEPOSIT_CHECK_INTERVAL then
+        return
+    end
+    last_deposit_check = current_frame
+    
+    -- Use same zone size as house interior by default
+    local w = (zone_size and zone_size.w) or 150
+    local h = (zone_size and zone_size.h) or 50
+    local offset_x = (zone_size and zone_size.offset_x) or 0
+    local offset_y = (zone_size and zone_size.offset_y) or 0
+    
+    -- Define deposit zone relative to deposit_pos
+    -- With offset, the zone is shifted (e.g., offset_x=20 shifts zone 20px to the right)
+    local half_w = w / 2
+    local half_h = h / 2
+    local deposit_zone = {
+        x_min = -half_w + offset_x,
+        x_max = half_w + offset_x,
+        y_min = -half_h + offset_y,
+        y_max = half_h + offset_y,
+    }
+    local deposit_zones = { deposit_zone }
+    
+    -- Find items that can be deposited
+    local deposited_any = false
+    
+    -- Check for spell cards (card_action tag)
+    local spells = EntityGetWithTag("card_action") or {}
+    for _, spell_id in ipairs(spells) do
+        if base_storage.try_deposit_item(spell_id, deposit_pos, deposit_zones, "spell") then
+            deposited_any = true
+        end
+    end
+    
+    -- Check for wands
+    local wands = EntityGetWithTag("wand") or {}
+    for _, wand_id in ipairs(wands) do
+        if base_storage.try_deposit_item(wand_id, deposit_pos, deposit_zones, "wand") then
+            deposited_any = true
+        end
+    end
+    
+    -- Check for physics items (potions, etc)
+    local items = EntityGetWithTag("item_physics") or {}
+    for _, item_id in ipairs(items) do
+        -- Skip wands (already handled)
+        if not EntityHasTag(item_id, "wand") then
+            if base_storage.try_deposit_item(item_id, deposit_pos, deposit_zones, "item") then
+                deposited_any = true
+            end
+        end
+    end
+    
+    if deposited_any then
+        -- Play deposit sound
+        local px, py = EntityGetTransform(ctx.my_player.entity)
+        GamePlaySound("data/audio/Desktop/ui.bank", "ui/item_pick", px, py)
+    end
+end
+
 function base_storage.try_deposit_item(entity_id, house_pos, zones, item_type)
     if not EntityGetIsAlive(entity_id) then
         return false
@@ -487,16 +600,13 @@ function base_storage.try_deposit_item(entity_id, house_pos, zones, item_type)
     EntityKill(entity_id)
     
     -- Get display name for feedback
-    local display_name = item_data.action_id or item_data.item_name or "Item"
-    if display_name:sub(1,1) == "$" then
-        display_name = GameTextGetTranslatedOrNot(display_name)
-    end
+    local display_name = get_friendly_name(item_data)
     GamePrint("Deposited: " .. display_name)
     
     print("[Survival] Deposited " .. item_type .. ": " .. (item_data.action_id or item_data.filename or "unknown"))
     
-    -- Sync to other players
-    rpc.item_deposited(item_data)
+    -- Sync to other players (include display name for their message)
+    rpc.item_deposited(item_data, display_name)
     
     -- Host saves to persistence
     if ctx.is_host then
@@ -699,6 +809,13 @@ function base_storage.take_item(slot_index)
             filename_to_load = "data/entities/items/pickup/potion_empty.xml"
         end
         
+        -- Validate filename before loading
+        if not filename_to_load or filename_to_load == "" then
+            print("[Survival] take_item: ERROR - No valid filename to load!")
+            GamePrint("Error: Invalid item data!")
+            return false
+        end
+        
         -- Spawn temporarily at player position
         local spawned_entity = EntityLoad(filename_to_load, x, y)
         if not spawned_entity or spawned_entity == 0 then
@@ -739,24 +856,18 @@ function base_storage.take_item(slot_index)
             EntitySetComponentIsEnabled(spawned_entity, emitter, false)
         end
         
-        -- Remove from storage and sync
+        -- Get display name before removing
+        local display_name = get_friendly_name(item_data)
+        
+        -- Remove from storage and sync (include display name for other players)
         table.remove(storage_state.items, slot_index)
-        rpc.item_withdrawn(slot_index)
+        rpc.item_withdrawn(slot_index, display_name)
         
         -- Host saves to persistence
         if ctx.is_host then
             save_storage_to_globals()
         end
         
-        local display_name = item_data.item_name or "Item"
-        if item_data.material and item_data.material ~= "" then
-            local mat_name = GameTextGetTranslatedOrNot("$mat_" .. item_data.material)
-            if mat_name and mat_name ~= "" and mat_name ~= "$mat_" .. item_data.material then
-                display_name = mat_name
-            end
-        elseif display_name:sub(1,1) == "$" then
-            display_name = GameTextGetTranslatedOrNot(display_name)
-        end
         GamePrint("Withdrew: " .. display_name)
         return true
     end
@@ -765,6 +876,13 @@ function base_storage.take_item(slot_index)
     if item_data.item_type == "spell" and item_data.action_id ~= "" then
         if not inventory_full then
             GamePrint("Error: No spell inventory found!")
+            return false
+        end
+        
+        -- Check for empty slot BEFORE spawning the entity
+        local empty_slot = base_storage.find_empty_spell_slot(player_entity)
+        if not empty_slot then
+            GamePrint("Spell inventory full!")
             return false
         end
         
@@ -781,7 +899,6 @@ function base_storage.take_item(slot_index)
         
         local item_comp = EntityGetFirstComponentIncludingDisabled(spawned_entity, "ItemComponent")
         if item_comp then
-            local empty_slot = base_storage.find_empty_spell_slot(player_entity)
             ComponentSetValue2(item_comp, "inventory_slot", empty_slot.x, empty_slot.y)
             ComponentSetValue2(item_comp, "has_been_picked_by_player", true)
         end
@@ -790,16 +907,18 @@ function base_storage.take_item(slot_index)
         EntitySetComponentsWithTagEnabled(spawned_entity, "enabled_in_hand", false)
         EntitySetComponentsWithTagEnabled(spawned_entity, "enabled_in_inventory", true)
         
-        -- Remove from storage and sync
+        -- Get display name before removing
+        local display_name = get_friendly_name(item_data)
+        
+        -- Remove from storage and sync (include display name for other players)
         table.remove(storage_state.items, slot_index)
-        rpc.item_withdrawn(slot_index)
+        rpc.item_withdrawn(slot_index, display_name)
         
         -- Host saves to persistence
         if ctx.is_host then
             save_storage_to_globals()
         end
         
-        local display_name = item_data.action_id or "Spell"
         GamePrint("Withdrew: " .. display_name)
         return true
     end
@@ -844,6 +963,7 @@ function base_storage.find_empty_spell_slot(player_entity)
         end
     end
     
+    -- Spell inventory is 16 columns x 4 rows = 64 slots
     for y = 0, 3 do
         for x = 0, 15 do
             if not used_slots[y * 16 + x] then
@@ -852,7 +972,8 @@ function base_storage.find_empty_spell_slot(player_entity)
         end
     end
     
-    return { x = 0, y = 0 }
+    -- No empty slot found - inventory is full!
+    return nil
 end
 
 function base_storage.find_empty_quick_slot(player_entity)
@@ -949,9 +1070,18 @@ function base_storage.render_ui()
     local panel_w = inventory_grid_w + section_gap + upgrade_grid_w + 30
     local panel_h = header_h + label_h + inventory_grid_h + footer_h + 10
     
-    -- Center the panel
-    local panel_x = (screen_w - panel_w) / 2
+    -- Position the panel - if dropped_backpack UI is also open, position on LEFT side
+    local panel_x
     local panel_y = (screen_h - panel_h) / 2
+    local side_by_side_gap = 10
+    
+    if dropped_backpack_module and dropped_backpack_module.is_open() then
+        -- Position on LEFT side of screen center
+        panel_x = (screen_w / 2) - panel_w - side_by_side_gap
+    else
+        -- Center the panel normally
+        panel_x = (screen_w - panel_w) / 2
+    end
     
     -- Background panel
     GuiZSetForNextWidget(gui, 20)
@@ -1021,10 +1151,9 @@ function base_storage.render_ui()
                 GuiImage(gui, widget_id + 500, icon_x, icon_y, icon_path, 1, 1, 1)
                 
                 if clicked then
-                    -- Close UI first to avoid inventory conflicts
-                    base_storage.close()
+                    -- Take item without closing UI (allows taking multiple items)
                     base_storage.take_item(current_slot)
-                    return
+                    return  -- Return to refresh UI on next frame
                 end
                 
                 -- Track hovered item for tooltip
@@ -1286,12 +1415,16 @@ end
 
 rpc.opts_reliable()
 rpc.opts_everywhere()
-function rpc.item_deposited(item_data)
+function rpc.item_deposited(item_data, display_name)
     if ctx.rpc_peer_id ~= ctx.my_id then
         -- Another player deposited an item
         if #storage_state.items < storage_state.max_items then
             table.insert(storage_state.items, item_data)
-            GamePrint("Item deposited to base storage")
+            
+            -- Show message with player name and item name
+            local player_data = ctx.players[ctx.rpc_peer_id]
+            local player_name = player_data and player_data.name or "Player"
+            GamePrint(player_name .. " deposited: " .. (display_name or "Item"))
             
             -- Host saves to persistence
             if ctx.is_host then
@@ -1303,11 +1436,16 @@ end
 
 rpc.opts_reliable()
 rpc.opts_everywhere()
-function rpc.item_withdrawn(slot_index)
+function rpc.item_withdrawn(slot_index, display_name)
     if ctx.rpc_peer_id ~= ctx.my_id then
         -- Another player withdrew an item
         if slot_index >= 1 and slot_index <= #storage_state.items then
             table.remove(storage_state.items, slot_index)
+            
+            -- Show message with player name and item name
+            local player_data = ctx.players[ctx.rpc_peer_id]
+            local player_name = player_data and player_data.name or "Player"
+            GamePrint(player_name .. " withdrew: " .. (display_name or "Item"))
             
             -- Host saves to persistence
             if ctx.is_host then

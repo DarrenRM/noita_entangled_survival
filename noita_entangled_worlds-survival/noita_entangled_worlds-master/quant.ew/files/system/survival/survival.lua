@@ -28,6 +28,10 @@
 
 local rpc = net.new_rpc_namespace()
 
+-- Load status effects list for clearing stains on death
+dofile_once("data/scripts/status_effects/status_list.lua")
+local status_effects = status_effects
+
 local module = {}
 
 -- Sub-modules (loaded after this file initializes)
@@ -92,9 +96,18 @@ function module.on_late_init()
         base_storage.set_base_upgrades(base_upgrades)
     end
     
+    -- Wire up base_storage and dropped_backpack for side-by-side UI
+    if base_storage and dropped_backpack then
+        base_storage.set_dropped_backpack(dropped_backpack)
+        dropped_backpack.set_base_storage(base_storage)
+    end
+    
     -- Wire up holy_mountain_upgrades
     if holy_mountain_upgrades then
         holy_mountain_upgrades.set_kammi_house(kammi_house)
+        holy_mountain_upgrades.set_base_storage(base_storage)
+        -- Load last Holy Mountain checkpoint from persistence
+        holy_mountain_upgrades.load_checkpoint_from_globals()
     end
     
     -- Initialize storage (loads from persistence on host)
@@ -170,11 +183,20 @@ function module.handle_player_death(player_entity)
     local x, y = EntityGetTransform(player_entity)
     print("[Survival] Player died at " .. x .. ", " .. y)
     
-    -- Use default spawn location if no house is placed
+    -- Use fallback spawn location if no house is placed
     if not survival_state.spawn_point then
-        survival_state.spawn_point = { x = DEFAULT_SPAWN_X, y = DEFAULT_SPAWN_Y }
-        GamePrint("No base placed - respawning at starting location")
-        print("[Survival] Using default spawn location: " .. DEFAULT_SPAWN_X .. ", " .. DEFAULT_SPAWN_Y)
+        -- Try to use last visited Holy Mountain as fallback
+        local holy_mountain_pos = holy_mountain_upgrades and holy_mountain_upgrades.get_last_holy_mountain()
+        if holy_mountain_pos then
+            survival_state.spawn_point = { x = holy_mountain_pos.x, y = holy_mountain_pos.y }
+            GamePrint("No base - respawning at last Holy Mountain")
+            print("[Survival] Using Holy Mountain fallback spawn: " .. holy_mountain_pos.x .. ", " .. holy_mountain_pos.y)
+        else
+            -- Ultimate fallback: game starting location
+            survival_state.spawn_point = { x = DEFAULT_SPAWN_X, y = DEFAULT_SPAWN_Y }
+            GamePrint("No base placed - respawning at starting location")
+            print("[Survival] Using default spawn location: " .. DEFAULT_SPAWN_X .. ", " .. DEFAULT_SPAWN_Y)
+        end
     end
     
     -- If already dead (in delay), don't do anything
@@ -216,9 +238,11 @@ function module.handle_player_death(player_entity)
         ComponentSetValue2(damage_model, "wait_for_kill_flag_on_death", true)
         -- Give lots of invincibility frames
         ComponentSetValue2(damage_model, "mInvincibilityFrames", 60 * 60) -- 60 seconds worth
+        -- Disable damage number display during death
+        ComponentSetValue2(damage_model, "ui_report_damage", false)
     end
     
-    -- 3. Disable controls so player can't move
+    -- 3. Disable controls so player can't move or use wands
     local controls = EntityGetFirstComponentIncludingDisabled(player_entity, "ControlsComponent")
     if controls then
         ComponentSetValue2(controls, "enabled", false)
@@ -231,18 +255,63 @@ function module.handle_player_death(player_entity)
         ComponentSetValue2(inventory2, "mActualActiveItem", 0)
     end
     
-    -- 4. Make player semi-transparent during death countdown
+    -- 3c. Disable GenomeDataComponent so enemies don't target the player
+    local genome_comps = EntityGetComponentIncludingDisabled(player_entity, "GenomeDataComponent") or {}
+    for _, comp in ipairs(genome_comps) do
+        EntitySetComponentIsEnabled(player_entity, comp, false)
+    end
+    
+    -- 3d. Disable HitboxComponent so player can't be hit
+    local hitbox_comps = EntityGetComponentIncludingDisabled(player_entity, "HitboxComponent") or {}
+    for _, comp in ipairs(hitbox_comps) do
+        EntitySetComponentIsEnabled(player_entity, comp, false)
+    end
+    
+    -- 3e. Clear all stain effects (blood, slime, etc.) - including on children (cape)
+    local function clear_all_stains(entity)
+        if not entity or not EntityGetIsAlive(entity) then return end
+        
+        -- Clear stains on this entity
+        if status_effects then
+            local effect_data = EntityGetFirstComponentIncludingDisabled(entity, "StatusEffectDataComponent")
+            if effect_data then
+                for _, effect in pairs(status_effects) do
+                    EntityRemoveStainStatusEffect(entity, effect.id)
+                    EntityRemoveIngestionStatusEffect(entity, effect.id)
+                end
+            end
+        end
+        
+        -- Also clear the visual stain data directly
+        local stain_comp = EntityGetFirstComponentIncludingDisabled(entity, "SpriteStainsComponent")
+        if stain_comp then
+            -- Reset stain state by disabling and re-enabling the component
+            EntitySetComponentIsEnabled(entity, stain_comp, false)
+            EntitySetComponentIsEnabled(entity, stain_comp, true)
+        end
+        
+        -- Recursively clear on children (cape, etc.)
+        local children = EntityGetAllChildren(entity) or {}
+        for _, child in ipairs(children) do
+            clear_all_stains(child)
+        end
+    end
+    
+    clear_all_stains(player_entity)
+    print("[Survival] Cleared stain effects on player and children")
+    
+    -- 4. COMPLETELY hide player during death countdown (alpha = 0)
     -- This includes sprites AND the cape (which uses VerletPhysicsComponent)
     local function hide_player_visuals(entity)
         if not entity or not EntityGetIsAlive(entity) then return end
         
-        -- Set alpha on this entity's sprites
+        -- Set alpha to 0 (completely invisible) on this entity's sprites
         local sprites = EntityGetComponentIncludingDisabled(entity, "SpriteComponent") or {}
         for _, sprite in ipairs(sprites) do
-            ComponentSetValue2(sprite, "alpha", 0.2)
+            ComponentSetValue2(sprite, "alpha", 0.0)
         end
         
-        -- Disable VerletPhysicsComponent (cape cloth physics)
+        -- Disable VerletPhysicsComponent (cape cloth physics) - stops the floating cape issue
         local verlets = EntityGetComponentIncludingDisabled(entity, "VerletPhysicsComponent") or {}
         for _, verlet in ipairs(verlets) do
             EntitySetComponentIsEnabled(entity, verlet, false)
@@ -256,7 +325,7 @@ function module.handle_player_death(player_entity)
     end
     
     hide_player_visuals(player_entity)
-    print("[Survival] Hid player visuals (sprites + cape)")
+    print("[Survival] Hid player visuals completely (alpha=0, cape disabled)")
     
     -- 5. Keep player at death location during countdown
     EntitySetTransform(player_entity, x, y)
@@ -304,6 +373,18 @@ function module.respawn_player()
         ComponentSetValue2(controls, "enabled", true)
     end
     
+    -- 1b. Re-enable GenomeDataComponent so enemies can target player again
+    local genome_comps = EntityGetComponentIncludingDisabled(player_entity, "GenomeDataComponent") or {}
+    for _, comp in ipairs(genome_comps) do
+        EntitySetComponentIsEnabled(player_entity, comp, true)
+    end
+    
+    -- 1c. Re-enable HitboxComponent so player can be hit again
+    local hitbox_comps = EntityGetComponentIncludingDisabled(player_entity, "HitboxComponent") or {}
+    for _, comp in ipairs(hitbox_comps) do
+        EntitySetComponentIsEnabled(player_entity, comp, true)
+    end
+    
     -- 2. Teleport to spawn point
     EntitySetTransform(player_entity, survival_state.spawn_point.x, survival_state.spawn_point.y)
     
@@ -323,7 +404,41 @@ function module.respawn_player()
         ComponentSetValue2(damage_model, "mFireProbability", 0)
         ComponentSetValue2(damage_model, "mFireFramesLeft", 0)
         ComponentSetValue2(damage_model, "air_in_lungs", ComponentGetValue2(damage_model, "air_in_lungs_max"))
+        -- Re-enable damage number display
+        ComponentSetValue2(damage_model, "ui_report_damage", true)
     end
+    
+    -- 4b. Clear ALL stains again on respawn (in case any accumulated during death countdown)
+    local function clear_all_stains_respawn(entity)
+        if not entity or not EntityGetIsAlive(entity) then return end
+        
+        -- Clear stains on this entity
+        if status_effects then
+            local effect_data = EntityGetFirstComponentIncludingDisabled(entity, "StatusEffectDataComponent")
+            if effect_data then
+                for _, effect in pairs(status_effects) do
+                    EntityRemoveStainStatusEffect(entity, effect.id)
+                    EntityRemoveIngestionStatusEffect(entity, effect.id)
+                end
+            end
+        end
+        
+        -- Also clear the visual stain data directly
+        local stain_comp = EntityGetFirstComponentIncludingDisabled(entity, "SpriteStainsComponent")
+        if stain_comp then
+            -- Reset stain state by disabling and re-enabling the component
+            EntitySetComponentIsEnabled(entity, stain_comp, false)
+            EntitySetComponentIsEnabled(entity, stain_comp, true)
+        end
+        
+        -- Recursively clear on children (cape, etc.)
+        local children = EntityGetAllChildren(entity) or {}
+        for _, child in ipairs(children) do
+            clear_all_stains_respawn(child)
+        end
+    end
+    clear_all_stains_respawn(player_entity)
+    print("[Survival] Cleared stains on respawn")
     
     -- 5. Give starter wands
     give_starter_loadout(player_entity)
@@ -340,6 +455,23 @@ function module.respawn_player()
     -- 7. Restore player visuals AFTER cosmetics (so alpha is correct)
     restore_player_visuals(player_entity)
     print("[Survival] Restored player visuals (sprites + cape)")
+    
+    -- 7b. Fix inventory item sprites - disable "enabled_in_hand" on all inventory items
+    -- This prevents items from appearing stuck to the player
+    local children = EntityGetAllChildren(player_entity) or {}
+    for _, child in ipairs(children) do
+        if EntityGetName(child) == "inventory_quick" then
+            local items = EntityGetAllChildren(child) or {}
+            for _, item in ipairs(items) do
+                -- Disable in_hand sprites, enable inventory sprites
+                EntitySetComponentsWithTagEnabled(item, "enabled_in_hand", false)
+                EntitySetComponentsWithTagEnabled(item, "enabled_in_world", false)
+                EntitySetComponentsWithTagEnabled(item, "enabled_in_inventory", true)
+            end
+            break
+        end
+    end
+    print("[Survival] Fixed inventory item sprites")
     
     -- 8. Mark player as inside the house
     if kammi_house then
@@ -412,16 +544,20 @@ end
 
 function clear_spell_inventory(player_entity)
     local children = EntityGetAllChildren(player_entity) or {}
+    local cleared_count = 0
     
     for _, child in ipairs(children) do
         if EntityGetName(child) == "inventory_full" then
             local items = EntityGetAllChildren(child) or {}
             for _, item in ipairs(items) do
                 EntityKill(item)
+                cleared_count = cleared_count + 1
             end
             break
         end
     end
+    
+    print("[Survival] Cleared " .. cleared_count .. " spells from inventory")
 end
 
 function give_starter_loadout(player_entity)
@@ -646,6 +782,7 @@ function module.on_world_update()
         dropped_backpack.check_proximity()
         dropped_backpack.render_prompt()
         dropped_backpack.render_ui()
+        dropped_backpack.cleanup_empty_backpacks()  -- Safety net for sync issues
     end
     
     -- Base storage: check for deposits and render UI

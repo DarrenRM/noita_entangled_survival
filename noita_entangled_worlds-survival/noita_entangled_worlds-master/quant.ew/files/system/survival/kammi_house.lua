@@ -61,10 +61,51 @@ local INTERACT_COOLDOWN_FRAMES = 60  -- 1 second at 60fps
 -- GIVE KAMMI TO PLAYER
 -- ============================================================================
 
+-- Find an empty ITEM slot in the quick inventory (slots 4-7 only)
+-- Kammi is an item, not a wand, so it should only go in item slots
+-- Returns slot number or nil if item slots are full
+local function find_empty_item_slot(player_entity)
+    local used_slots = {}
+    
+    local children = EntityGetAllChildren(player_entity) or {}
+    for _, child in ipairs(children) do
+        if EntityGetName(child) == "inventory_quick" then
+            local items = EntityGetAllChildren(child) or {}
+            for _, item in ipairs(items) do
+                local item_comp = EntityGetFirstComponentIncludingDisabled(item, "ItemComponent")
+                if item_comp then
+                    local slot_x, slot_y = ComponentGetValue2(item_comp, "inventory_slot")
+                    used_slots[slot_x] = true
+                end
+            end
+            break
+        end
+    end
+    
+    -- Quick inventory: slots 0-3 are for WANDS, slots 4-7 are for ITEMS
+    -- Kammi is an item, so ONLY check item slots (4-7)
+    for slot = 4, 7 do
+        if not used_slots[slot] then
+            return slot
+        end
+    end
+    
+    return nil  -- No empty item slot
+end
+
 -- Give a Kammi item to the player
 -- is_relocation: if true, this Kammi is for relocating an existing base
+-- Returns true if successful, false if inventory is full or error
 function kammi_house.give_to_player(player_entity, is_relocation)
     local x, y = EntityGetTransform(player_entity)
+    
+    -- Check for empty ITEM slot FIRST (Kammi goes in item slots 4-7, not wand slots 0-3)
+    local empty_slot = find_empty_item_slot(player_entity)
+    if not empty_slot then
+        GamePrint("Inventory full! Cannot receive Kammi.")
+        print("[Survival] Cannot give Kammi - inventory full")
+        return false
+    end
     
     -- Load our INDESTRUCTIBLE Kammi item for Survival Mode
     -- This version spawns a house made of survival_wood_indestructible material
@@ -87,7 +128,7 @@ function kammi_house.give_to_player(player_entity, is_relocation)
                 
                 local item_comp = EntityGetFirstComponentIncludingDisabled(kammi, "ItemComponent")
                 if item_comp then
-                    ComponentSetValue2(item_comp, "inventory_slot", 3, 0)
+                    ComponentSetValue2(item_comp, "inventory_slot", empty_slot, 0)
                     ComponentSetValue2(item_comp, "has_been_picked_by_player", true)
                 end
                 
@@ -98,35 +139,37 @@ function kammi_house.give_to_player(player_entity, is_relocation)
                 -- Track this Kammi so we know when it's used
                 kammi_house.track_kammi(kammi, is_relocation)
                 
-                print("[Survival] Kammi given to player (relocation: " .. tostring(is_relocation or false) .. ")")
+                print("[Survival] Kammi given to player in slot " .. empty_slot .. " (relocation: " .. tostring(is_relocation or false) .. ")")
                 if is_relocation then
                     GamePrint("Throw the Kammi to relocate your base!")
                 else
                     GamePrint("You received the Kammi house!")
                     GamePrint("Throw it to place your base!")
                 end
-                break
+                return true
             end
         end
-    else
-        print("[Survival] ERROR: Failed to load Kammi entity")
-        GamePrint("Error: Could not give Kammi item")
     end
+    
+    print("[Survival] ERROR: Failed to load Kammi entity")
+    GamePrint("Error: Could not give Kammi item")
+    return false
 end
 
 -- ============================================================================
 -- HOUSE PLACEMENT DETECTION
 -- ============================================================================
 
--- Track the Kammi item we gave to the player
-local tracked_kammi_entity = nil
-local tracked_kammi_last_pos = nil
-local tracked_kammi_is_relocation = false  -- Is this a relocation Kammi (from upgrade)?
+-- Track ALL Kammi items given to the player (supports multiple relocation Kammis)
+-- Format: { [entity_id] = { last_pos = {x, y}, is_relocation = bool } }
+local tracked_kammis = {}
 
 function kammi_house.track_kammi(entity_id, is_relocation)
-    tracked_kammi_entity = entity_id
-    tracked_kammi_is_relocation = is_relocation or false
-    print("[Survival] Tracking Kammi entity: " .. tostring(entity_id) .. " (relocation: " .. tostring(tracked_kammi_is_relocation) .. ")")
+    tracked_kammis[entity_id] = {
+        last_pos = nil,
+        is_relocation = is_relocation or false,
+    }
+    print("[Survival] Tracking Kammi entity: " .. tostring(entity_id) .. " (relocation: " .. tostring(is_relocation or false) .. ")")
 end
 
 -- Try to load persisted house location from globals (survives save/reload)
@@ -169,54 +212,46 @@ end
 
 -- Called each frame to detect when a Kammi house has been spawned
 function kammi_house.check_for_placed_house()
-    -- Check for tracked relocation Kammi first (even if house is already placed)
-    if tracked_kammi_entity and tracked_kammi_is_relocation then
-        if EntityGetIsAlive(tracked_kammi_entity) then
+    -- Check ALL tracked Kammis (supports multiple relocation Kammis)
+    local to_remove = {}
+    
+    for entity_id, kammi_data in pairs(tracked_kammis) do
+        if EntityGetIsAlive(entity_id) then
             -- Still alive, update last known position
-            local x, y = EntityGetTransform(tracked_kammi_entity)
+            local x, y = EntityGetTransform(entity_id)
             if x and y then
-                tracked_kammi_last_pos = { x = x, y = y }
+                kammi_data.last_pos = { x = x, y = y }
             end
         else
-            -- Relocation Kammi was used - relocate the base!
-            if tracked_kammi_last_pos then
-                print("[Survival] Relocation Kammi used at " .. tracked_kammi_last_pos.x .. ", " .. tracked_kammi_last_pos.y)
-                kammi_house.relocate_base(tracked_kammi_last_pos.x, tracked_kammi_last_pos.y)
-                tracked_kammi_entity = nil
-                tracked_kammi_last_pos = nil
-                tracked_kammi_is_relocation = false
-                return
+            -- Kammi was used/destroyed
+            if kammi_data.last_pos then
+                if kammi_data.is_relocation then
+                    -- Relocation Kammi - relocate the base!
+                    print("[Survival] Relocation Kammi used at " .. kammi_data.last_pos.x .. ", " .. kammi_data.last_pos.y)
+                    kammi_house.relocate_base(kammi_data.last_pos.x, kammi_data.last_pos.y)
+                elseif not house_state.placed then
+                    -- Initial placement Kammi - register the house
+                    print("[Survival] Kammi used at " .. kammi_data.last_pos.x .. ", " .. kammi_data.last_pos.y)
+                    kammi_house.register_house(kammi_data.last_pos.x, kammi_data.last_pos.y, nil)
+                end
             end
+            -- Mark for removal (can't modify table while iterating)
+            table.insert(to_remove, entity_id)
         end
     end
     
+    -- Remove used Kammis from tracking
+    for _, entity_id in ipairs(to_remove) do
+        tracked_kammis[entity_id] = nil
+    end
+    
     if house_state.placed then
-        return  -- Already have a house (and not tracking a relocation Kammi)
+        return  -- Already have a house
     end
     
     -- Method 0: Try to load persisted house location first
     if kammi_house.try_load_persisted_house() then
         return
-    end
-    
-    -- Method 1: Track our given Kammi item (initial placement)
-    if tracked_kammi_entity and not tracked_kammi_is_relocation then
-        if EntityGetIsAlive(tracked_kammi_entity) then
-            -- Still alive, update last known position
-            local x, y = EntityGetTransform(tracked_kammi_entity)
-            if x and y then
-                tracked_kammi_last_pos = { x = x, y = y }
-            end
-        else
-            -- Kammi was used/destroyed - house should be at last known position
-            if tracked_kammi_last_pos then
-                print("[Survival] Kammi used at " .. tracked_kammi_last_pos.x .. ", " .. tracked_kammi_last_pos.y)
-                kammi_house.register_house(tracked_kammi_last_pos.x, tracked_kammi_last_pos.y, nil)
-                tracked_kammi_entity = nil
-                tracked_kammi_last_pos = nil
-                return
-            end
-        end
     end
     
     -- Method 2: Look for furniture_bed which is spawned inside the Kammi house
@@ -526,13 +561,15 @@ function kammi_house.render_prompt()
     local x = (screen_w - text_w) / 2
     local y = screen_h - 30
     
-    -- Draw a semi-transparent background
+    -- Draw a semi-transparent background (NonInteractive so it doesn't block mouse clicks)
     GuiZSetForNextWidget(gui, -50)
+    GuiOptionsAddForNextWidget(gui, 2)  -- GUI_OPTION.NonInteractive
     GuiImageNinePiece(gui, 9000, x - 5, y - 3, text_w + 10, text_h + 6, 1, 
         "data/ui_gfx/decorations/9piece0_gray.png", "data/ui_gfx/decorations/9piece0_gray.png")
     
-    -- Draw the text
+    -- Draw the text (NonInteractive so it doesn't block mouse clicks)
     GuiZSetForNextWidget(gui, -51)
+    GuiOptionsAddForNextWidget(gui, 2)  -- GUI_OPTION.NonInteractive
     GuiText(gui, x, y, text)
 end
 

@@ -1,6 +1,6 @@
 -- Holy Mountain Upgrades System for Survival Mode
--- Spawns a Castle Statue in Holy Mountains that provides upgrade options
--- Similar to the base upgrades system but accessible in Holy Mountains
+-- Spawns a Castle Statue in Holy Mountains that opens the base storage UI
+-- This gives players remote access to their base inventory and upgrades from Holy Mountains
 --
 -- The statue is placed 380 pixels to the right of the left temple statue (temple_statue_01)
 -- Detection works by scanning for temple_statue entities and spawning our statue nearby
@@ -11,12 +11,17 @@ local holy_mountain_upgrades = {}
 
 -- Reference to other modules (set by survival.lua)
 local kammi_house = nil
+local base_storage = nil
 
 function holy_mountain_upgrades.set_kammi_house(kh)
     kammi_house = kh
 end
 
--- GUI for interaction prompts and upgrade UI
+function holy_mountain_upgrades.set_base_storage(bs)
+    base_storage = bs
+end
+
+-- GUI for interaction prompt
 local gui = nil
 
 -- State tracking
@@ -33,41 +38,22 @@ local state = {
     
     -- UI state
     show_prompt = false,
-    ui_open = false,
+    
+    -- Last visited Holy Mountain position (for fallback respawn)
+    last_holy_mountain = nil,  -- {x, y}
 }
 
 -- Configuration
 local STATUE_OFFSET_X = 380  -- Pixels to the right of left statue
 local STATUE_OFFSET_Y = 0
-local INTERACT_DISTANCE = 40
+local INTERACT_DISTANCE = 40      -- Distance to show "Press E" prompt
+local DEPOSIT_DISTANCE = 120      -- Larger distance for item deposits
 local INTERACT_COOLDOWN_FRAMES = 60
 local SCAN_INTERVAL_FRAMES = 60  -- How often to scan for new temple statues
 
 -- Track last interaction and scan frames
 local last_interact_frame = 0
 local last_scan_frame = 0
-
--- ============================================================================
--- UPGRADE DEFINITIONS (Similar to base_upgrades)
--- ============================================================================
-
-local UPGRADES = {
-    {
-        id = "relocate_base",
-        name = "Relocate Base",
-        description = "Get another Kammi to place a new base location.",
-        icon = "data/ui_gfx/items/safe_haven.png",
-        cost = 0,  -- Gold cost (0 for now)
-    },
-    -- Future Holy Mountain specific upgrades can go here
-}
-
-local UPGRADE_COLS = 2
-local UPGRADE_ROWS = 2
-
--- UI Constants
-local SLOT_SIZE = 16
-local SLOT_PADDING = 2
 
 -- ============================================================================
 -- STATUE DETECTION AND SPAWNING
@@ -130,7 +116,14 @@ local function scan_and_spawn_upgrade_statues()
                             y = spawn_y,
                         }
                         
+                        -- Track this as the last visited Holy Mountain (for fallback respawn)
+                        -- Use the temple statue position as the respawn point (center of the mountain)
+                        state.last_holy_mountain = { x = sx, y = sy - 20 }  -- Slightly above floor
+                        GlobalsSetValue("survival_last_holy_mountain_x", tostring(sx))
+                        GlobalsSetValue("survival_last_holy_mountain_y", tostring(sy - 20))
+                        
                         print("[Survival] Holy Mountain upgrade statue spawned at " .. spawn_x .. ", " .. spawn_y .. " (near temple statue at " .. sx .. ", " .. sy .. ")")
+                        print("[Survival] Last Holy Mountain checkpoint set: " .. sx .. ", " .. (sy - 20))
                     end
                 end
             end
@@ -140,8 +133,8 @@ local function scan_and_spawn_upgrade_statues()
     end
 end
 
--- Find the closest upgrade statue to the player
-local function find_nearby_upgrade_statue()
+-- Find the closest upgrade statue to the player within a given distance
+local function find_nearby_upgrade_statue_within(max_distance)
     local player = ctx.my_player and ctx.my_player.entity
     if not player or not EntityGetIsAlive(player) then
         return nil, nil
@@ -153,7 +146,7 @@ local function find_nearby_upgrade_statue()
     -- Check all our spawned upgrade statues
     local closest_statue = nil
     local closest_pos = nil
-    local closest_dist = INTERACT_DISTANCE
+    local closest_dist = max_distance
     
     for pos_key, statue_data in pairs(state.spawned_upgrade_statues) do
         -- Verify the statue still exists
@@ -173,6 +166,16 @@ local function find_nearby_upgrade_statue()
     return closest_statue, closest_pos
 end
 
+-- Find the closest upgrade statue for interaction (smaller distance)
+local function find_nearby_upgrade_statue()
+    return find_nearby_upgrade_statue_within(INTERACT_DISTANCE)
+end
+
+-- Find the closest upgrade statue for deposits (larger distance)
+local function find_nearby_upgrade_statue_for_deposits()
+    return find_nearby_upgrade_statue_within(DEPOSIT_DISTANCE)
+end
+
 -- ============================================================================
 -- INTERACTION DETECTION
 -- ============================================================================
@@ -181,6 +184,11 @@ local function check_proximity_and_prompt()
     state.show_prompt = false
     state.nearby_statue = nil
     state.nearby_statue_pos = nil
+    
+    -- Don't show prompt if base storage UI is already open
+    if base_storage and base_storage.is_open() then
+        return false
+    end
     
     -- Find closest upgrade statue
     local statue, pos = find_nearby_upgrade_statue()
@@ -196,65 +204,16 @@ local function check_proximity_and_prompt()
 end
 
 -- ============================================================================
--- UPGRADE PURCHASE LOGIC
--- ============================================================================
-
-local function purchase_upgrade(upgrade)
-    if not upgrade then return false end
-    
-    print("[Survival] Holy Mountain: Purchasing upgrade: " .. upgrade.id)
-    
-    local player_entity = ctx.my_player.entity
-    if not player_entity then return false end
-    
-    -- Check if player has enough gold
-    if upgrade.cost > 0 then
-        local wallet = EntityGetFirstComponentIncludingDisabled(player_entity, "WalletComponent")
-        if wallet then
-            local gold = ComponentGetValue2(wallet, "money")
-            if gold < upgrade.cost then
-                GamePrint("Not enough gold! Need " .. upgrade.cost .. "g")
-                return false
-            end
-            -- Deduct gold
-            ComponentSetValue2(wallet, "money", gold - upgrade.cost)
-            print("[Survival] Deducted " .. upgrade.cost .. "g from player")
-        end
-    end
-    
-    -- Execute upgrade action
-    local success = execute_upgrade(upgrade.id)
-    
-    if success then
-        -- Notify other players
-        rpc.upgrade_purchased(upgrade.id)
-    end
-    
-    return success
-end
-
-function execute_upgrade(upgrade_id)
-    if upgrade_id == "relocate_base" then
-        -- Give player a relocation Kammi
-        local player_entity = ctx.my_player.entity
-        if player_entity and kammi_house then
-            kammi_house.give_to_player(player_entity, true)  -- true = is_relocation
-            return true
-        end
-        return false
-    end
-    
-    -- Add more upgrade handlers here
-    print("[Survival] Unknown upgrade: " .. upgrade_id)
-    return false
-end
-
--- ============================================================================
 -- UI RENDERING
 -- ============================================================================
 
 local function render_prompt()
-    if not state.show_prompt or state.ui_open then
+    if not state.show_prompt then
+        return
+    end
+    
+    -- Don't render if base storage is open
+    if base_storage and base_storage.is_open() then
         return
     end
     
@@ -265,186 +224,33 @@ local function render_prompt()
     GuiStartFrame(gui)
     
     local screen_w, screen_h = GuiGetScreenDimensions(gui)
-    local text = "[ E ] Upgrades"
+    local text = "[ E ] Open Base"
     local text_w, text_h = GuiGetTextDimensions(gui, text)
     
     -- Center horizontally, position in lower third of screen
     local text_x = (screen_w - text_w) / 2
     local text_y = screen_h * 0.65
     
-    -- Background
+    -- Background (NonInteractive so it doesn't block mouse clicks)
     GuiZSetForNextWidget(gui, 1)
+    GuiOptionsAddForNextWidget(gui, 2)  -- GUI_OPTION.NonInteractive
     GuiImageNinePiece(gui, 8000, text_x - 5, text_y - 2, text_w + 10, text_h + 4, 1,
         "data/ui_gfx/decorations/9piece0_gray.png", "data/ui_gfx/decorations/9piece0_gray.png")
     
-    -- Text
+    -- Text (NonInteractive so it doesn't block mouse clicks)
     GuiZSetForNextWidget(gui, 0)
+    GuiOptionsAddForNextWidget(gui, 2)  -- GUI_OPTION.NonInteractive
     GuiText(gui, text_x, text_y, text)
-end
-
-local function render_upgrade_ui()
-    if not state.ui_open then
-        return
-    end
-    
-    if not gui then
-        gui = GuiCreate()
-    end
-    
-    GuiStartFrame(gui)
-    
-    local screen_w, screen_h = GuiGetScreenDimensions(gui)
-    
-    -- Calculate panel size
-    local grid_w = UPGRADE_COLS * (SLOT_SIZE + SLOT_PADDING) + SLOT_PADDING
-    local grid_h = UPGRADE_ROWS * (SLOT_SIZE + SLOT_PADDING) + SLOT_PADDING
-    local header_h = 18
-    local footer_h = 18
-    local panel_w = grid_w + 50  -- Extra width for title and close button
-    local panel_h = header_h + grid_h + footer_h + 15
-    
-    -- Center the panel
-    local panel_x = (screen_w - panel_w) / 2
-    local panel_y = (screen_h - panel_h) / 2
-    
-    -- Background panel
-    GuiZSetForNextWidget(gui, 20)
-    GuiImageNinePiece(gui, 9000, panel_x, panel_y, panel_w, panel_h, 1,
-        "data/ui_gfx/decorations/9piece0_gray.png", "data/ui_gfx/decorations/9piece0_gray.png")
-    
-    -- Title (shortened)
-    GuiZSetForNextWidget(gui, -101)
-    GuiText(gui, panel_x + 10, panel_y + 5, "Upgrades")
-    
-    -- Close button [X] - positioned with enough space from title
-    GuiZSetForNextWidget(gui, -101)
-    if GuiButton(gui, 9001, panel_x + panel_w - 18, panel_y + 5, "[X]") then
-        state.ui_open = false
-        return
-    end
-    
-    -- Render upgrade grid
-    local grid_x = panel_x + (panel_w - grid_w) / 2
-    local grid_y = panel_y + header_h
-    
-    local hovered_upgrade = nil
-    local upgrade_index = 0
-    
-    for row = 0, UPGRADE_ROWS - 1 do
-        for col = 0, UPGRADE_COLS - 1 do
-            local sx = grid_x + col * (SLOT_SIZE + SLOT_PADDING)
-            local sy = grid_y + row * (SLOT_SIZE + SLOT_PADDING)
-            
-            local widget_id = 9100 + row * UPGRADE_COLS + col
-            upgrade_index = upgrade_index + 1
-            
-            local upgrade = UPGRADES[upgrade_index]
-            
-            if upgrade then
-                -- Clickable upgrade slot
-                local clicked = GuiImageButton(gui, widget_id, sx, sy, "", "data/ui_gfx/inventory/inventory_box.png")
-                local _, _, hovered, bx, by, bw, bh = GuiGetPreviousWidgetInfo(gui)
-                
-                -- Show upgrade icon
-                local icon_path = upgrade.icon or "data/ui_gfx/gun_actions/unidentified.png"
-                local icon_w, icon_h = GuiGetImageDimensions(gui, icon_path, 1)
-                local icon_x = bx + (bw / 2) - (icon_w / 2)
-                local icon_y = by + (bh / 2) - (icon_h / 2)
-                
-                GuiZSetForNextWidget(gui, -10)
-                GuiImage(gui, widget_id + 500, icon_x, icon_y, icon_path, 1, 1, 1)
-                
-                if clicked then
-                    purchase_upgrade(upgrade)
-                    state.ui_open = false
-                    return
-                end
-                
-                if hovered then
-                    hovered_upgrade = upgrade
-                end
-            else
-                -- Empty/locked slot
-                GuiZSetForNextWidget(gui, 10)
-                GuiImage(gui, widget_id, sx, sy, "data/ui_gfx/inventory/inventory_box.png", 0.3, 1, 1)
-            end
-        end
-    end
-    
-    -- Render tooltip for hovered upgrade
-    if hovered_upgrade then
-        local tooltip_x = panel_x + panel_w + 5
-        local tooltip_y = panel_y
-        
-        GuiBeginAutoBox(gui)
-        GuiLayoutBeginHorizontal(gui, tooltip_x, tooltip_y, true)
-        GuiLayoutBeginVertical(gui, 0, 0)
-        
-        -- Upgrade name
-        GuiColorSetForNextWidget(gui, 1, 1, 1, 1)
-        GuiZSetForNextWidget(gui, -101)
-        GuiText(gui, 0, 0, hovered_upgrade.name:upper())
-        
-        -- Description
-        if hovered_upgrade.description then
-            GuiZSetForNextWidget(gui, -101)
-            GuiText(gui, 0, -4, " ")
-            GuiColorSetForNextWidget(gui, 0.7, 0.7, 0.7, 1)
-            GuiZSetForNextWidget(gui, -101)
-            GuiText(gui, 0, 0, hovered_upgrade.description)
-        end
-        
-        -- Cost
-        GuiZSetForNextWidget(gui, -101)
-        GuiText(gui, 0, -4, " ")
-        GuiColorSetForNextWidget(gui, 0.8, 0.8, 0.8, 1)
-        GuiZSetForNextWidget(gui, -101)
-        GuiText(gui, 0, 0, "Cost: " .. hovered_upgrade.cost .. "g")
-        
-        -- Click hint
-        GuiZSetForNextWidget(gui, -101)
-        GuiText(gui, 0, -4, " ")
-        GuiColorSetForNextWidget(gui, 0.6, 0.6, 0.6, 1)
-        GuiZSetForNextWidget(gui, -101)
-        GuiText(gui, 0, 0, "Click to purchase")
-        
-        GuiLayoutEnd(gui)
-        GuiLayoutEnd(gui)
-        GuiZSetForNextWidget(gui, -100)
-        GuiEndAutoBoxNinePiece(gui)
-    end
-    
-    -- Footer
-    local footer_y = grid_y + grid_h + 5
-    GuiZSetForNextWidget(gui, -101)
-    GuiText(gui, panel_x + 10, footer_y, "Click to buy")
-    
-    -- Close on Escape
-    if InputIsKeyJustDown(41) then  -- Escape key
-        state.ui_open = false
-    end
 end
 
 -- ============================================================================
 -- PUBLIC API
 -- ============================================================================
 
-function holy_mountain_upgrades.open()
-    state.ui_open = true
-    print("[Survival] Opening Holy Mountain upgrades UI")
-end
-
-function holy_mountain_upgrades.close()
-    state.ui_open = false
-end
-
-function holy_mountain_upgrades.is_open()
-    return state.ui_open
-end
-
 -- Check for interaction (E key press near statue)
 function holy_mountain_upgrades.check_interaction()
-    if state.ui_open then
+    -- Don't process if base storage is already open
+    if base_storage and base_storage.is_open() then
         return false
     end
     
@@ -469,7 +275,15 @@ function holy_mountain_upgrades.check_interaction()
     
     if e_pressed then
         last_interact_frame = current_frame
-        holy_mountain_upgrades.open()
+        
+        -- Open the base storage UI (same UI as inside the house)
+        if base_storage then
+            print("[Survival] Opening base storage from Holy Mountain statue")
+            base_storage.open()
+        else
+            GamePrint("No base established yet!")
+        end
+        
         return true
     end
     
@@ -487,36 +301,49 @@ function holy_mountain_upgrades.on_world_update()
     
     -- Check for interaction
     holy_mountain_upgrades.check_interaction()
+    
+    -- Check for item deposits near any upgrade statue (uses larger distance than prompt)
+    -- The deposit zone is to the LEFT of the statue (the water pool area)
+    -- But NOT so far left that it grabs perk altar items
+    if base_storage then
+        local _, deposit_pos = find_nearby_upgrade_statue_for_deposits()
+        if deposit_pos then
+            -- Zone is 150px wide, 200px tall, offset 50px to the LEFT of statue center
+            -- This creates a zone covering the water pool area but not the perk altar
+            -- x: -125 to 25 (mostly left of statue), y: -50 to 150 (extends down into the pool)
+            base_storage.check_for_deposits_at_position(deposit_pos, { w = 150, h = 200, offset_x = -50, offset_y = 50 })
+        end
+    end
 end
 
 -- Render function (called from survival.lua on_world_update)
 function holy_mountain_upgrades.render()
     render_prompt()
-    render_upgrade_ui()
+    -- No separate UI - we use base_storage.render_ui() which is already called in survival.lua
 end
 
 -- ============================================================================
--- RPC FUNCTIONS
+-- FALLBACK RESPAWN SUPPORT
 -- ============================================================================
 
-rpc.opts_reliable()
-rpc.opts_everywhere()
-function rpc.upgrade_purchased(upgrade_id)
-    if ctx.rpc_peer_id ~= ctx.my_id then
-        local player_data = ctx.players[ctx.rpc_peer_id]
-        local player_name = player_data and player_data.name or "Player"
-        
-        local upgrade_name = upgrade_id
-        for _, upgrade in ipairs(UPGRADES) do
-            if upgrade.id == upgrade_id then
-                upgrade_name = upgrade.name
-                break
-            end
+-- Get the last visited Holy Mountain position (for fallback respawn when no base)
+function holy_mountain_upgrades.get_last_holy_mountain()
+    return state.last_holy_mountain
+end
+
+-- Load last Holy Mountain from Globals (called on init)
+function holy_mountain_upgrades.load_checkpoint_from_globals()
+    local saved_x = GlobalsGetValue("survival_last_holy_mountain_x", "")
+    local saved_y = GlobalsGetValue("survival_last_holy_mountain_y", "")
+    
+    if saved_x ~= "" and saved_y ~= "" then
+        local x = tonumber(saved_x)
+        local y = tonumber(saved_y)
+        if x and y then
+            state.last_holy_mountain = { x = x, y = y }
+            print("[Survival] Loaded Holy Mountain checkpoint from save: " .. x .. ", " .. y)
         end
-        
-        GamePrint(player_name .. " purchased: " .. upgrade_name .. " (Holy Mountain)")
     end
 end
 
 return holy_mountain_upgrades
-
