@@ -49,6 +49,10 @@ local last_deposit_check = 0
 -- DEPOSIT SYSTEM (Detect items dropped in inventory zones)
 -- ============================================================================
 
+-- Debug flag (set to true to enable verbose logging)
+local DEBUG_DEPOSITS = true
+local last_debug_frame = 0
+
 function base_storage.check_for_deposits()
     local current_frame = GameGetFrameNum()
     if current_frame - last_deposit_check < DEPOSIT_CHECK_INTERVAL then
@@ -59,6 +63,21 @@ function base_storage.check_for_deposits()
     -- Get house position and zones from kammi_house
     local house_pos = CrossCall("survival_get_house_position")
     local zones = CrossCall("survival_get_house_zones")
+    
+    -- Debug logging (only every 2 seconds to avoid spam)
+    if DEBUG_DEPOSITS and current_frame - last_debug_frame > 120 then
+        last_debug_frame = current_frame
+        if not house_pos then
+            print("[Survival] DEBUG: house_pos is nil - house not placed?")
+        else
+            print("[Survival] DEBUG: house_pos = " .. house_pos.x .. ", " .. house_pos.y)
+        end
+        if not zones then
+            print("[Survival] DEBUG: zones is nil")
+        else
+            print("[Survival] DEBUG: zones.inventory_left = x:" .. zones.inventory_left.x_min .. " to " .. zones.inventory_left.x_max)
+        end
+    end
     
     if not house_pos or not zones then
         return
@@ -138,12 +157,23 @@ function base_storage.try_deposit_item(entity_id, house_pos, zones, item_type)
     local rel_x = ix - house_pos.x
     local rel_y = iy - house_pos.y
     
+    -- Debug: Log item position relative to house (only occasionally)
+    if DEBUG_DEPOSITS then
+        local current_frame = GameGetFrameNum()
+        if current_frame - last_debug_frame < 5 then  -- Log right after the periodic debug
+            print("[Survival] DEBUG: " .. item_type .. " at rel_pos " .. math.floor(rel_x) .. ", " .. math.floor(rel_y))
+        end
+    end
+    
     -- Check if in any deposit zone
     local in_zone = false
     for _, zone in ipairs(zones) do
         if rel_x >= zone.x_min and rel_x <= zone.x_max and
            rel_y >= zone.y_min and rel_y <= zone.y_max then
             in_zone = true
+            if DEBUG_DEPOSITS then
+                print("[Survival] DEBUG: Item IN ZONE! Depositing...")
+            end
             break
         end
     end

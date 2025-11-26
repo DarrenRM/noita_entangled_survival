@@ -295,6 +295,70 @@ local function get_player_interior_zone(px, py)
 end
 
 -- ============================================================================
+-- VANILLA ITEM PRIORITY CHECK
+-- ============================================================================
+
+-- Find the distance to the closest vanilla pickable item
+-- This is used to determine if we should show our prompt or let vanilla handle it
+local function get_closest_vanilla_item_distance(player_x, player_y)
+    local closest_dist = 9999
+    local search_radius = 50  -- Same as vanilla pickup range
+    
+    -- Check physics items (potions, wands, etc)
+    local items = EntityGetInRadiusWithTag(player_x, player_y, search_radius, "item_physics") or {}
+    for _, item in ipairs(items) do
+        -- Check if it's actually pickable
+        local item_comp = EntityGetFirstComponentIncludingDisabled(item, "ItemComponent")
+        if item_comp then
+            local is_pickable = ComponentGetValue2(item_comp, "is_pickable")
+            if is_pickable then
+                local ix, iy = EntityGetTransform(item)
+                if ix and iy then
+                    local dist = math.sqrt((player_x - ix)^2 + (player_y - iy)^2)
+                    if dist < closest_dist then
+                        closest_dist = dist
+                    end
+                end
+            end
+        end
+    end
+    
+    -- Check wands
+    local wands = EntityGetInRadiusWithTag(player_x, player_y, search_radius, "wand") or {}
+    for _, wand in ipairs(wands) do
+        -- Check if in world (has physics)
+        local physics = EntityGetComponent(wand, "PhysicsBodyComponent")
+        if physics then
+            local wx, wy = EntityGetTransform(wand)
+            if wx and wy then
+                local dist = math.sqrt((player_x - wx)^2 + (player_y - wy)^2)
+                if dist < closest_dist then
+                    closest_dist = dist
+                end
+            end
+        end
+    end
+    
+    -- Check spell cards on ground
+    local spells = EntityGetInRadiusWithTag(player_x, player_y, search_radius, "card_action") or {}
+    for _, spell in ipairs(spells) do
+        -- Check if in world (has SimplePhysicsComponent)
+        local physics = EntityGetComponent(spell, "SimplePhysicsComponent")
+        if physics then
+            local sx, sy = EntityGetTransform(spell)
+            if sx and sy then
+                local dist = math.sqrt((player_x - sx)^2 + (player_y - sy)^2)
+                if dist < closest_dist then
+                    closest_dist = dist
+                end
+            end
+        end
+    end
+    
+    return closest_dist
+end
+
+-- ============================================================================
 -- ENTER/EXIT SYSTEM
 -- ============================================================================
 
@@ -331,17 +395,31 @@ function kammi_house.check_proximity_and_prompt()
     -- Update the player_inside state based on actual position
     house_state.player_inside = is_inside
     
+    -- Check if there's a vanilla pickable item closer than our interaction point
+    local vanilla_dist = get_closest_vanilla_item_distance(px, py)
+    
     if is_inside then
         -- Player is inside - check which zone they're in
         local zone = get_player_interior_zone(px, py)
         current_zone = zone
         
         if zone == "exit" then
+            -- For exit, compare against distance to interior point
+            if vanilla_dist < dist_to_interior then
+                -- Vanilla item is closer, don't show our prompt
+                return false, nil
+            end
             house_state.show_prompt = true
             house_state.prompt_text = "[ E ] Exit Base"
             current_action = "exit"
             return true, "exit"
         elseif zone == "inventory_left" or zone == "inventory_right" then
+            -- For inventory zones, use a fixed interaction distance
+            local inventory_interact_dist = 40  -- Approximate distance to zone center
+            if vanilla_dist < inventory_interact_dist then
+                -- Vanilla item is closer, don't show our prompt
+                return false, nil
+            end
             house_state.show_prompt = true
             house_state.prompt_text = "[ E ] View Inventory"
             current_action = "inventory"
@@ -350,6 +428,11 @@ function kammi_house.check_proximity_and_prompt()
     else
         -- Player is outside, offer enter option if near exterior point
         if dist_to_exterior < INTERACT_RADIUS then
+            -- Check if vanilla item is closer than our exterior interaction point
+            if vanilla_dist < dist_to_exterior then
+                -- Vanilla item is closer, don't show our prompt
+                return false, nil
+            end
             house_state.show_prompt = true
             house_state.prompt_text = "[ E ] Enter Base"
             current_action = "enter"
