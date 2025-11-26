@@ -14,7 +14,7 @@
 - [x] **Kammi Spawning** - Player spawns with Kammi item in inventory
 - [x] **Kammi House Physical Doors** - Indestructible walls with destructible doorways
 - [x] **Dropped Backpack** - 6x6 UI, death handling, spell serialization working
-- [x] **Indestructible House** - Custom material (200k HP), modified PNG with door openings
+- [x] **Indestructible House** - Custom material (500k HP), modified PNG with door openings
 - [x] **Base Storage System** - Deposit/withdraw items, potions with material persistence
 - [x] **Death System** - 5-second delay, sprite alpha fade, respawn at base
 - [x] **Network Sync** - RPC for house placement, backpacks, storage sync

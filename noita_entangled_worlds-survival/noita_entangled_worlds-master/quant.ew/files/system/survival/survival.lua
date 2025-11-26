@@ -1,8 +1,27 @@
 -- Survival Mode System for Noita Entangled Worlds
--- This module adds survival game features:
--- 1. Kammi house as indestructible base with door
--- 2. Backpack death system (drop items, respawn at base)
--- 3. Placeable storage chests with spell inventory
+-- Main coordinator module that ties together all survival features.
+--
+-- FEATURES:
+-- 1. Kammi house as indestructible base with physical doorways
+--    - Host spawns with Kammi item, throws to place base
+--    - House interior has "View Inventory" zone for base storage
+--    - Location persists across save/reload via Globals
+-- 2. Dropped backpack death system
+--    - On death: drop wands, spells go into interactable backpack
+--    - 5-second respawn delay with countdown
+--    - Respawn at base (or default spawn if no base)
+-- 3. Base storage (6x6 inventory inside house)
+--    - Drop items inside house to deposit
+--    - Press E to view/withdraw items
+--    - Starter spells generated on first base placement
+-- 4. Placeable storage chests (NOT YET IMPLEMENTED)
+--
+-- ARCHITECTURE:
+-- This module loads sub-modules and coordinates between them:
+-- - kammi_house.lua: House placement, detection, spawn point
+-- - dropped_backpack.lua: Death backpack creation and UI
+-- - base_storage.lua: House interior inventory system
+-- - storage_chest.lua: Placeable chests (stub, not implemented)
 
 local rpc = net.new_rpc_namespace()
 

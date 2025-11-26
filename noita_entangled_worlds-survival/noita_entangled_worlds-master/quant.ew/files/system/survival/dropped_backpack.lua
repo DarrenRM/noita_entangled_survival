@@ -1,8 +1,10 @@
 -- Dropped Backpack System for Survival Mode
 -- Creates a dropped backpack entity on death containing the player's spells
 -- Players can interact with dropped backpacks to retrieve spells via a 6x6 inventory UI
+-- 
+-- Spell data is serialized as a simple delimited string (action_id|icon;...)
+-- This is more reliable than bitser for simple data and avoids deserialization errors
 
-local bitser = dofile_once("mods/quant.ew/files/lib/bitser.lua")
 local rpc = net.new_rpc_namespace()
 
 local dropped_backpack = {}

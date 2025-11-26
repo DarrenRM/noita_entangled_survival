@@ -1,6 +1,10 @@
 -- Storage Chest System for Survival Mode
 -- Allows players to place chests to store spells
 -- Chests have a 6x6 grid inventory that persists
+--
+-- STATUS: NOT YET IMPLEMENTED
+-- This is a placeholder module. The storage chest feature is planned but not complete.
+-- Currently only the base_storage (inside the Kammi house) is functional.
 
 local bitser = dofile_once("mods/quant.ew/files/lib/bitser.lua")
 local rpc = net.new_rpc_namespace()

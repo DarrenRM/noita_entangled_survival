@@ -506,24 +506,6 @@ function kammi_house.set_player_inside(inside)
 end
 
 -- ============================================================================
--- WORLD UPDATE HOOK (kept for compatibility, but survival.lua calls individual functions)
--- ============================================================================
-
-function kammi_house.on_world_update()
-    -- Check if house has been placed
-    kammi_house.check_for_placed_house()
-    
-    -- Check proximity and update prompt state
-    kammi_house.check_proximity_and_prompt()
-    
-    -- Check for enter/exit interaction (E key)
-    kammi_house.check_interaction()
-    
-    -- Render the interaction prompt if near house
-    kammi_house.render_prompt()
-end
-
--- ============================================================================
 -- RPC FUNCTIONS
 -- ============================================================================
 

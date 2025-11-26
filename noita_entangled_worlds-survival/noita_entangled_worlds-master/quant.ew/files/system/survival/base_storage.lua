@@ -906,23 +906,12 @@ function base_storage.render_ui()
         local tooltip_x = panel_x + panel_w + 5
         local tooltip_y = panel_y
         
-        -- Helper function for text with shadow (like the game does)
+        -- Helper function for text with gray color (like the game's tooltips)
         local function gui_text_shadow(x, y, text, z)
             z = z or -101
             GuiColorSetForNextWidget(gui, 0.8, 0.8, 0.8, 1)
             GuiZSetForNextWidget(gui, z)
             GuiText(gui, x, y, text)
-        end
-        
-        -- Helper to render an icon + text line
-        local function render_stat_line(icon_path, label, value, y_offset)
-            y_offset = y_offset or 0
-            if icon_path then
-                GuiZSetForNextWidget(gui, -101)
-                GuiImage(gui, 9000 + math.random(1000), 0, y_offset, icon_path, 1, 1, 1)
-            end
-            gui_text_shadow(icon_path and 12 or 0, y_offset, label)
-            gui_text_shadow(90, y_offset, tostring(value))
         end
         
         GuiBeginAutoBox(gui)
