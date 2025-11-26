@@ -30,6 +30,10 @@ local death_state = {
     death_location = nil,  -- {x, y}
 }
 
+-- Interaction cooldown
+local last_interact_frame = 0
+local INTERACT_COOLDOWN_FRAMES = 60  -- 1 second at 60fps
+
 -- ============================================================================
 -- INITIALIZATION
 -- ============================================================================
@@ -408,9 +412,20 @@ function module.on_world_update()
         end
     end
 
-    -- Update kammi house (handles placement detection and E key entry/exit)
+    -- Update kammi house (handles placement detection, proximity check, and prompt rendering)
+    local house_handled_interaction = false
     if kammi_house then
-        kammi_house.on_world_update()
+        -- Check for house placement
+        kammi_house.check_for_placed_house()
+        
+        -- Check proximity and update prompt
+        kammi_house.check_proximity_and_prompt()
+        
+        -- Check for E key interaction (returns true if handled)
+        house_handled_interaction = kammi_house.check_interaction()
+        
+        -- Render prompt if near house
+        kammi_house.render_prompt()
         
         -- Sync spawn point from kammi_house
         local house_spawn = kammi_house.get_spawn_point()
@@ -422,41 +437,72 @@ function module.on_world_update()
     end
     
     -- Check for interaction key (E) near chests/dropped backpacks
-    local interact_key = 18  -- E key
+    -- Only if house didn't already handle the E press
+    if not house_handled_interaction then
+        -- Check cooldown
+        local current_frame = GameGetFrameNum()
+        if current_frame - last_interact_frame >= INTERACT_COOLDOWN_FRAMES then
+            local e_pressed = InputIsKeyJustDown(18)  -- E key
+            
+            -- Also check control binding
+            if not e_pressed and ctx.my_player and ctx.my_player.entity then
+                local controls = EntityGetFirstComponentIncludingDisabled(ctx.my_player.entity, "ControlsComponent")
+                if controls then
+                    e_pressed = ComponentGetValue2(controls, "mButtonDownInteract")
+                end
+            end
+            
+            if e_pressed then
+                if check_nearby_interactables() then
+                    last_interact_frame = current_frame
+                end
+            end
+        end
+    end
     
-    if InputIsKeyJustDown(interact_key) then
-        check_nearby_interactables()
+    -- Check proximity and render prompts for dropped backpacks
+    if dropped_backpack then
+        dropped_backpack.check_proximity()
+        dropped_backpack.render_prompt()
+        dropped_backpack.render_ui()
     end
     
     -- Render open UI if any
     if storage_chest then
         storage_chest.render_ui()
     end
-    
-    if dropped_backpack then
-        dropped_backpack.render_ui()
-    end
 end
 
+-- Returns true if an interaction was triggered
 function check_nearby_interactables()
     if ctx.my_player == nil or ctx.my_player.entity == nil then
-        return
+        return false
     end
     
     local x, y = EntityGetTransform(ctx.my_player.entity)
-    local interact_radius = 30
+    local interact_radius = 40
+    
+    -- Check for dropped backpacks first (higher priority)
+    local backpacks = EntityGetInRadiusWithTag(x, y, interact_radius, "survival_dropped_backpack")
+    if backpacks and #backpacks > 0 then
+        print("[Survival] Found dropped backpack nearby, opening...")
+        if dropped_backpack then
+            dropped_backpack.open(backpacks[1])
+            return true
+        end
+    end
     
     -- Check for storage chests
     local chests = EntityGetInRadiusWithTag(x, y, interact_radius, "survival_chest")
     if chests and #chests > 0 then
+        print("[Survival] Found storage chest nearby, opening...")
         if storage_chest then
             storage_chest.open(chests[1])
+            return true
         end
-        return
     end
     
-    -- Note: Dropped backpacks are handled by their InteractableComponent + LuaComponent
-    -- which calls the survival_open_dropped_backpack cross-call
+    return false
 end
 
 -- ============================================================================

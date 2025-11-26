@@ -25,12 +25,16 @@ local house_state = {
 -- Configuration
 local INTERACT_RADIUS = 80  -- Increased for better coverage of house area
 local INTERIOR_OFFSET_X = 0
-local INTERIOR_OFFSET_Y = -30  -- Inside the house (above ground level)
+local INTERIOR_OFFSET_Y = -10  -- Inside the house (slightly above ground, not too high)
 local EXTERIOR_OFFSET_X = 60   -- Outside the house entrance
 local EXTERIOR_OFFSET_Y = 0
 
 -- Track current interaction state (so we don't recalculate in check_interaction)
 local current_action = nil
+
+-- Cooldown to prevent rapid teleporting
+local last_teleport_frame = 0
+local TELEPORT_COOLDOWN_FRAMES = 90  -- 1.5 seconds at 60fps
 
 -- ============================================================================
 -- GIVE KAMMI TO PLAYER
@@ -226,32 +230,59 @@ function kammi_house.check_proximity_and_prompt()
     return false, nil
 end
 
+-- Returns true if E key was pressed AND we handled it (teleport)
 function kammi_house.check_interaction()
     if not house_state.placed or not house_state.position then
-        return
+        return false
     end
     
     if ctx.my_player == nil or ctx.my_player.entity == nil then
-        return
+        return false
     end
     
-    -- Check for E key press (key code 18 = E)
-    if not InputIsKeyJustDown(18) then
-        return
+    -- Only handle if we have an action available (player is near house)
+    if not current_action then
+        return false
     end
     
-    print("[Survival] E key pressed, current_action: " .. tostring(current_action))
+    -- Check cooldown to prevent rapid teleporting
+    local current_frame = GameGetFrameNum()
+    if current_frame - last_teleport_frame < TELEPORT_COOLDOWN_FRAMES then
+        return false
+    end
+    
+    -- Check for E key press using multiple methods
+    -- Key code 18 = E in Noita's InputIsKeyDown
+    local e_pressed = InputIsKeyJustDown(18)
+    
+    -- Also check using the interact binding from controls
+    if not e_pressed then
+        local controls = EntityGetFirstComponentIncludingDisabled(ctx.my_player.entity, "ControlsComponent")
+        if controls then
+            e_pressed = ComponentGetValue2(controls, "mButtonDownInteract")
+        end
+    end
+    
+    if not e_pressed then
+        return false
+    end
+    
+    print("[Survival] E key pressed! current_action: " .. tostring(current_action))
     
     -- Use the cached action from check_proximity_and_prompt
     if current_action == "enter" then
         print("[Survival] Entering house...")
         kammi_house.enter_house()
+        last_teleport_frame = current_frame
+        return true
     elseif current_action == "exit" then
         print("[Survival] Exiting house...")
         kammi_house.exit_house()
-    else
-        print("[Survival] No action available (not near house)")
+        last_teleport_frame = current_frame
+        return true
     end
+    
+    return false
 end
 
 function kammi_house.render_prompt()
@@ -366,7 +397,7 @@ function kammi_house.is_player_inside()
 end
 
 -- ============================================================================
--- WORLD UPDATE HOOK
+-- WORLD UPDATE HOOK (kept for compatibility, but survival.lua calls individual functions)
 -- ============================================================================
 
 function kammi_house.on_world_update()

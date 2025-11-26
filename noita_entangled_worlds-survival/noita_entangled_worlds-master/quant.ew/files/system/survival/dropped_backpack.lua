@@ -7,6 +7,26 @@ local rpc = net.new_rpc_namespace()
 
 local dropped_backpack = {}
 
+-- Build spell lookup table (same approach as EZWand.lua)
+local spell_lookup = {}
+local function init_spell_lookup()
+    if next(spell_lookup) then return end  -- Already initialized
+    
+    dofile_once("data/scripts/gun/gun_actions.lua")
+    if actions then
+        for i, action in ipairs(actions) do
+            spell_lookup[action.id] = {
+                icon = action.sprite,
+                type = action.type,
+                name = action.name,
+            }
+        end
+        print("[Survival] Spell lookup initialized with " .. #actions .. " spells")
+    else
+        print("[Survival] WARNING: Could not load gun_actions.lua")
+    end
+end
+
 -- Currently open dropped backpack
 local open_backpack_entity = nil
 local open_backpack_spells = nil
@@ -15,11 +35,18 @@ local open_backpack_owner = "Unknown"
 -- GUI for backpack interface
 local gui = nil
 
+-- Proximity prompt state
+local nearby_backpack = nil
+local show_prompt = false
+
 -- Grid configuration (6x6 as requested)
 local GRID_COLS = 6
 local GRID_ROWS = 6
-local SLOT_SIZE = 20
-local SLOT_PADDING = 2
+local SLOT_SIZE = 18  -- Slightly larger for visual clarity
+local SLOT_PADDING = 1
+
+-- Interaction radius
+local INTERACT_RADIUS = 30
 
 -- ============================================================================
 -- DROPPED BACKPACK CREATION (On Death)
@@ -47,8 +74,14 @@ function dropped_backpack.create_at_death(player_data, x, y)
         return nil
     end
     
-    -- Store serialized spell data in the existing VariableStorageComponent
-    local spell_data_string = bitser.dumps(spells)
+    -- Serialize spell data as simple delimited string (more reliable than bitser for simple data)
+    -- Format: action_id1|icon1;action_id2|icon2;...
+    local spell_strings = {}
+    for _, spell in ipairs(spells) do
+        table.insert(spell_strings, spell.action_id .. "|" .. spell.ui_sprite)
+    end
+    local spell_data_string = table.concat(spell_strings, ";")
+    print("[Survival] Spell data string: " .. spell_data_string)
     
     -- Find and update existing storage components (from XML)
     local all_storage = EntityGetComponentIncludingDisabled(bp_entity, "VariableStorageComponent") or {}
@@ -63,9 +96,9 @@ function dropped_backpack.create_at_death(player_data, x, y)
         end
     end
     
-    print("[Survival] Dropped backpack created with " .. #spells .. " spells")
+    print("[Survival] Dropped backpack created with " .. #spells .. " spells (entity: " .. tostring(bp_entity) .. ")")
     
-    -- Notify network (don't create duplicate on local machine)
+    -- Notify network - only send to OTHER players, not ourselves
     rpc.dropped_backpack_created(x, y, spell_data_string, player_data.name or "Unknown")
     
     return bp_entity
@@ -88,32 +121,58 @@ function dropped_backpack.serialize_spell_inventory(player_data)
     for _, child in ipairs(children) do
         if EntityGetName(child) == "inventory_full" then
             local items = EntityGetAllChildren(child) or {}
+            print("[Survival] Found " .. #items .. " items in inventory_full")
             
             for _, item in ipairs(items) do
                 local item_comp = EntityGetFirstComponentIncludingDisabled(item, "ItemComponent")
                 if item_comp then
                     local slot_x, slot_y = ComponentGetValue2(item_comp, "inventory_slot")
                     
-                    -- Get the item name for display
+                    -- Get the item name and ui_sprite for display
                     local item_name = ComponentGetValue2(item_comp, "item_name") or ""
+                    local ui_sprite = ComponentGetValue2(item_comp, "ui_sprite") or ""
                     local filename = EntityGetFilename(item)
                     
-                    -- Serialize the spell entity
-                    local spell_data = {
-                        serialized = util.serialize_entity(item),
-                        slot_x = slot_x,
-                        slot_y = slot_y,
-                        filename = filename,
-                        item_name = item_name,
-                    }
+                    -- For spell cards (actions), get the action_id to build icon path
+                    local action_id = ""
+                    local action_comp = EntityGetFirstComponentIncludingDisabled(item, "ItemActionComponent")
+                    if action_comp then
+                        action_id = ComponentGetValue2(action_comp, "action_id") or ""
+                        print("[Survival] Found action_id: " .. action_id)
+                    else
+                        print("[Survival] No ItemActionComponent found")
+                    end
                     
-                    table.insert(spells, spell_data)
+                    -- Build icon path from action_id if we don't have ui_sprite
+                    -- Icon filenames are LOWERCASE (e.g., light_bullet.png not LIGHT_BULLET.png)
+                    local icon_path = ui_sprite
+                    if (icon_path == "" or icon_path == nil) and action_id ~= "" then
+                        local lowercase_action = string.lower(action_id)
+                        icon_path = "data/ui_gfx/gun_actions/" .. lowercase_action .. ".png"
+                        print("[Survival] Built icon path: " .. icon_path)
+                    end
+                    
+                    -- Store simple data - use simple string keys
+                    local spell_data = {}
+                    spell_data.filename = filename or ""
+                    spell_data.slot_x = slot_x or 0
+                    spell_data.slot_y = slot_y or 0
+                    spell_data.item_name = item_name or ""
+                    spell_data.ui_sprite = icon_path or ""
+                    spell_data.action_id = action_id or ""
+                    
+                    -- Only add if we have action_id OR valid filename
+                    if spell_data.action_id ~= "" or spell_data.filename ~= "" then
+                        table.insert(spells, spell_data)
+                        print("[Survival] Serialized spell #" .. #spells .. ": action_id=" .. spell_data.action_id .. " icon=" .. spell_data.ui_sprite)
+                    end
                 end
             end
             break
         end
     end
     
+    print("[Survival] Total spells serialized: " .. #spells)
     return spells
 end
 
@@ -154,14 +213,28 @@ function dropped_backpack.open(backpack_entity)
         return
     end
     
-    -- Deserialize spells
-    local success, spells = pcall(function()
-        return bitser.loads(spell_data_string)
-    end)
+    print("[Survival] Raw spell data: " .. spell_data_string)
     
-    if not success or not spells then
-        print("[Survival] Error deserializing spell data: " .. tostring(spells))
-        GamePrint("Error reading dropped backpack contents")
+    -- Parse simple delimited format: action_id1|icon1;action_id2|icon2;...
+    local spells = {}
+    for spell_str in string.gmatch(spell_data_string, "[^;]+") do
+        local action_id, icon = string.match(spell_str, "([^|]*)|?(.*)")
+        if action_id and action_id ~= "" then
+            local spell = {
+                action_id = action_id,
+                ui_sprite = icon or "",
+            }
+            -- Rebuild icon path if missing
+            if spell.ui_sprite == "" then
+                spell.ui_sprite = "data/ui_gfx/gun_actions/" .. string.lower(action_id) .. ".png"
+            end
+            table.insert(spells, spell)
+            print("[Survival] Parsed spell: action_id=" .. spell.action_id .. " icon=" .. spell.ui_sprite)
+        end
+    end
+    
+    if #spells == 0 then
+        GamePrint("Dropped backpack is empty!")
         return
     end
     
@@ -203,14 +276,28 @@ function dropped_backpack.take_spell(slot_index)
     
     local spell_data = open_backpack_spells[slot_index]
     if not spell_data then
+        print("[Survival] Invalid spell data at slot " .. slot_index)
         return false
     end
     
     local player_entity = ctx.my_player.entity
     local x, y = EntityGetTransform(player_entity)
     
-    -- Deserialize the spell entity
-    local spell_entity = util.deserialize_entity(spell_data.serialized, x, y)
+    local spell_entity = nil
+    
+    -- If this is an action card (has action_id), use CreateItemActionEntity
+    if spell_data.action_id and spell_data.action_id ~= "" then
+        -- Use the game's function to create a proper spell card
+        spell_entity = CreateItemActionEntity(spell_data.action_id, x, y)
+        print("[Survival] Created action entity: " .. spell_data.action_id)
+    elseif spell_data.filename and spell_data.filename ~= "" then
+        -- Load regular item from filename
+        spell_entity = EntityLoad(spell_data.filename, x, y)
+        print("[Survival] Loaded spell entity: " .. spell_data.filename)
+    else
+        print("[Survival] No valid action_id or filename for slot " .. slot_index)
+        return false
+    end
     
     if spell_entity and spell_entity ~= 0 then
         -- Add to player's spell inventory
@@ -221,10 +308,11 @@ function dropped_backpack.take_spell(slot_index)
                 
                 local item_comp = EntityGetFirstComponentIncludingDisabled(spell_entity, "ItemComponent")
                 if item_comp then
-                    -- Find an empty slot
+                    -- Find an empty slot (starting from 0,0)
                     local empty_slot = find_empty_spell_slot(player_entity)
                     ComponentSetValue2(item_comp, "inventory_slot", empty_slot.x, empty_slot.y)
                     ComponentSetValue2(item_comp, "has_been_picked_by_player", true)
+                    print("[Survival] Placed in inventory slot " .. empty_slot.x .. ", " .. empty_slot.y)
                 end
                 
                 EntitySetComponentsWithTagEnabled(spell_entity, "enabled_in_world", false)
@@ -244,6 +332,16 @@ function dropped_backpack.take_spell(slot_index)
         -- Sync
         rpc.spell_taken_from_dropped_backpack(open_backpack_entity, slot_index)
         
+        -- Display name
+        local display_name = spell_data.action_id
+        if display_name == "" then
+            display_name = spell_data.item_name
+        end
+        if display_name == "" or display_name:sub(1,1) == "$" then
+            display_name = string.match(spell_data.filename or "", "([^/]+)%.xml$") or "spell"
+        end
+        GamePrint("Retrieved: " .. display_name)
+        
         -- Check if backpack is now empty
         if #open_backpack_spells == 0 then
             print("[Survival] Backpack emptied, destroying entity")
@@ -253,6 +351,8 @@ function dropped_backpack.take_spell(slot_index)
         end
         
         return true
+    else
+        print("[Survival] Failed to create spell entity")
     end
     
     return false
@@ -264,12 +364,21 @@ function dropped_backpack.take_all()
     end
     
     local count = 0
-    -- Take spells from end to beginning (so indices don't shift during removal)
-    while #open_backpack_spells > 0 do
-        if dropped_backpack.take_spell(1) then
-            count = count + 1
-        else
-            break  -- Stop if we can't take any more
+    local total = #open_backpack_spells
+    
+    -- Take spells one at a time (always from index 1 since list shrinks)
+    for i = 1, total do
+        -- Check if backpack was closed (take_spell closes it when empty)
+        if not open_backpack_spells then
+            break
+        end
+        
+        if #open_backpack_spells > 0 then
+            if dropped_backpack.take_spell(1) then
+                count = count + 1
+            else
+                break  -- Stop if we can't take any more
+            end
         end
     end
     
@@ -314,12 +423,22 @@ function update_backpack_storage()
         return
     end
     
+    if not open_backpack_spells then
+        return
+    end
+    
+    -- Serialize to simple delimited format
+    local spell_strings = {}
+    for _, spell in ipairs(open_backpack_spells) do
+        table.insert(spell_strings, (spell.action_id or "") .. "|" .. (spell.ui_sprite or ""))
+    end
+    local new_data = table.concat(spell_strings, ";")
+    
     local all_storage = EntityGetComponentIncludingDisabled(open_backpack_entity, "VariableStorageComponent") or {}
     
     for _, comp in ipairs(all_storage) do
         local name = ComponentGetValue2(comp, "name")
         if name == "spell_data" then
-            local new_data = bitser.dumps(open_backpack_spells)
             ComponentSetValue2(comp, "value_string", new_data)
             break
         end
@@ -357,13 +476,14 @@ function dropped_backpack.render_ui()
     local panel_x = (screen_w - panel_w) / 2
     local panel_y = (screen_h - panel_h) / 2
     
-    -- Background panel
-    GuiZSetForNextWidget(gui, -100)
+    -- Background panel (higher Z = behind)
+    GuiZSetForNextWidget(gui, 20)
     GuiImageNinePiece(gui, 1000, panel_x, panel_y, panel_w, panel_h, 1,
         "data/ui_gfx/decorations/9piece0_gray.png", "data/ui_gfx/decorations/9piece0_gray.png")
     
-    -- Header: Title and close button
-    local title = open_backpack_owner .. "'s Dropped Items (" .. #open_backpack_spells .. ")"
+    -- Header: Title and close button (lower Z = in front)
+    local spell_count = open_backpack_spells and #open_backpack_spells or 0
+    local title = open_backpack_owner .. "'s Dropped Items (" .. spell_count .. ")"
     GuiZSetForNextWidget(gui, -101)
     GuiText(gui, panel_x + 10, panel_y + 5, title)
     
@@ -378,7 +498,7 @@ function dropped_backpack.render_ui()
     local grid_x = panel_x + 10
     local grid_y = panel_y + header_h
     
-    -- Render 6x6 grid
+    -- Render 6x6 grid (always show all slots)
     local slot_index = 1
     for row = 0, GRID_ROWS - 1 do
         for col = 0, GRID_COLS - 1 do
@@ -387,28 +507,34 @@ function dropped_backpack.render_ui()
             
             local widget_id = 2000 + row * GRID_COLS + col
             
-            -- Slot background (empty slot)
-            GuiZSetForNextWidget(gui, -99)
-            GuiImageNinePiece(gui, widget_id, sx, sy, SLOT_SIZE, SLOT_SIZE, 1,
-                "data/ui_gfx/decorations/9piece1_gray.png", "data/ui_gfx/decorations/9piece1_gray.png")
-            
             -- If there's a spell in this slot
-            if slot_index <= #open_backpack_spells then
+            if open_backpack_spells and slot_index <= #open_backpack_spells then
                 local spell = open_backpack_spells[slot_index]
                 
-                -- Filled slot indicator (lighter background)
-                GuiZSetForNextWidget(gui, -98)
-                GuiImageNinePiece(gui, widget_id + 500, sx + 1, sy + 1, SLOT_SIZE - 2, SLOT_SIZE - 2, 1,
-                    "data/ui_gfx/decorations/9piece0_gray.png", "data/ui_gfx/decorations/9piece0_gray.png")
+                -- Initialize spell lookup if needed
+                init_spell_lookup()
                 
-                -- Spell icon (use a generic spell indicator)
-                GuiZSetForNextWidget(gui, -97)
-                GuiText(gui, sx + 6, sy + 5, tostring(slot_index))
+                -- Get icon from spell_lookup (same as EZWand.lua and InventoryBags)
+                local icon_path = "data/ui_gfx/gun_actions/unidentified.png"
+                if spell and spell.action_id and spell.action_id ~= "" then
+                    local lookup = spell_lookup[spell.action_id]
+                    if lookup and lookup.icon then
+                        icon_path = lookup.icon
+                    end
+                end
                 
-                -- Invisible button for clicking
-                GuiZSetForNextWidget(gui, -96)
-                GuiOptionsAddForNextWidget(gui, 4)  -- ClickCaptured
-                local clicked = GuiButton(gui, widget_id + 1000, sx, sy, "                    ")  -- Invisible button
+                -- Clickable slot background (like InventoryBags does)
+                local clicked = GuiImageButton(gui, widget_id, sx, sy, "", "data/ui_gfx/inventory/inventory_box.png")
+                local _, _, hovered, bx, by, bw, bh = GuiGetPreviousWidgetInfo(gui)
+                
+                -- Get icon dimensions to center it
+                local icon_w, icon_h = GuiGetImageDimensions(gui, icon_path, 1)
+                local icon_x = bx + (bw / 2) - (icon_w / 2)
+                local icon_y = by + (bh / 2) - (icon_h / 2)
+                
+                -- Show the spell icon centered ON TOP of the slot
+                GuiZSetForNextWidget(gui, -10)
+                GuiImage(gui, widget_id + 500, icon_x, icon_y, icon_path, 1, 1, 1)
                 
                 if clicked then
                     print("[Survival] Taking spell from slot " .. slot_index)
@@ -417,22 +543,27 @@ function dropped_backpack.render_ui()
                 end
                 
                 -- Tooltip on hover
-                local _, _, hovered = GuiGetPreviousWidgetInfo(gui)
-                if hovered then
-                    local display_name = spell.item_name or ""
-                    if display_name == "" then
-                        -- Extract filename as fallback
-                        display_name = string.match(spell.filename or "", "([^/]+)%.xml$") or "Spell"
+                if hovered and spell then
+                    local display_name = spell.action_id or "Spell"
+                    -- Try to get localized name from lookup
+                    if spell.action_id and spell_lookup[spell.action_id] then
+                        local lookup_name = spell_lookup[spell.action_id].name
+                        if lookup_name and lookup_name ~= "" then
+                            display_name = GameTextGetTranslatedOrNot(lookup_name)
+                        end
                     end
                     GuiTooltip(gui, display_name, "Click to take")
                 end
+            else
+                -- Empty slot background
+                GuiImage(gui, widget_id, sx, sy, "data/ui_gfx/inventory/inventory_box.png", 1, 1, 1)
             end
             
             slot_index = slot_index + 1
         end
     end
     
-    -- Footer: Take All button
+    -- Footer: Take All button and item count
     local footer_y = grid_y + grid_h + 5
     
     GuiZSetForNextWidget(gui, -101)
@@ -443,7 +574,7 @@ function dropped_backpack.render_ui()
     
     -- Spell count
     GuiZSetForNextWidget(gui, -101)
-    GuiText(gui, panel_x + panel_w - 60, footer_y, #open_backpack_spells .. " items")
+    GuiText(gui, panel_x + panel_w - 60, footer_y, spell_count .. " items")
     
     -- Close on Escape key
     if InputIsKeyJustDown(41) then  -- Escape
@@ -456,31 +587,30 @@ end
 -- ============================================================================
 
 rpc.opts_reliable()
-rpc.opts_everywhere()
 function rpc.dropped_backpack_created(x, y, spell_data, owner_name)
-    if ctx.rpc_peer_id ~= ctx.my_id then
-        -- Another player's dropped backpack appeared
-        -- Spawn it locally for visibility
-        local bp = EntityLoad(
-            "mods/quant.ew/files/system/survival/entities/dropped_backpack.xml",
-            x, y
-        )
-        
-        if bp and bp ~= 0 then
-            -- Update storage components
-            local all_storage = EntityGetComponentIncludingDisabled(bp, "VariableStorageComponent") or {}
-            for _, comp in ipairs(all_storage) do
-                local name = ComponentGetValue2(comp, "name")
-                if name == "spell_data" then
-                    ComponentSetValue2(comp, "value_string", spell_data)
-                elseif name == "owner_name" then
-                    ComponentSetValue2(comp, "value_string", owner_name)
-                end
+    -- This RPC is received by OTHER players only (not opts_everywhere)
+    -- Spawn the backpack locally for visibility
+    print("[Survival] RPC: Creating remote backpack for " .. owner_name)
+    
+    local bp = EntityLoad(
+        "mods/quant.ew/files/system/survival/entities/dropped_backpack.xml",
+        x, y
+    )
+    
+    if bp and bp ~= 0 then
+        -- Update storage components
+        local all_storage = EntityGetComponentIncludingDisabled(bp, "VariableStorageComponent") or {}
+        for _, comp in ipairs(all_storage) do
+            local name = ComponentGetValue2(comp, "name")
+            if name == "spell_data" then
+                ComponentSetValue2(comp, "value_string", spell_data)
+            elseif name == "owner_name" then
+                ComponentSetValue2(comp, "value_string", owner_name)
             end
         end
-        
-        GamePrint(owner_name .. "'s dropped backpack appeared!")
     end
+    
+    GamePrint(owner_name .. "'s dropped backpack appeared!")
 end
 
 rpc.opts_reliable()
@@ -495,4 +625,84 @@ function rpc.spell_taken_from_dropped_backpack(backpack_id, slot_index)
     end
 end
 
+-- ============================================================================
+-- PROXIMITY PROMPT SYSTEM
+-- ============================================================================
+
+-- Check if player is near a dropped backpack and update prompt state
+function dropped_backpack.check_proximity()
+    show_prompt = false
+    nearby_backpack = nil
+    
+    -- Don't show prompt if UI is already open
+    if open_backpack_entity then
+        return false
+    end
+    
+    if ctx.my_player == nil or ctx.my_player.entity == nil then
+        return false
+    end
+    
+    local px, py = EntityGetTransform(ctx.my_player.entity)
+    
+    -- Find nearby dropped backpacks
+    local backpacks = EntityGetInRadiusWithTag(px, py, INTERACT_RADIUS, "survival_dropped_backpack")
+    if backpacks and #backpacks > 0 then
+        nearby_backpack = backpacks[1]
+        show_prompt = true
+        return true
+    end
+    
+    return false
+end
+
+-- Render the "Press E to open" prompt
+function dropped_backpack.render_prompt()
+    if not show_prompt or not nearby_backpack then
+        return
+    end
+    
+    -- Create GUI if needed
+    if gui == nil then
+        gui = GuiCreate()
+    end
+    
+    GuiStartFrame(gui)
+    
+    local screen_w, screen_h = GuiGetScreenDimensions(gui)
+    
+    -- Get owner name for the prompt
+    local owner = "Dropped Items"
+    local all_storage = EntityGetComponentIncludingDisabled(nearby_backpack, "VariableStorageComponent") or {}
+    for _, comp in ipairs(all_storage) do
+        local name = ComponentGetValue2(comp, "name")
+        if name == "owner_name" then
+            owner = ComponentGetValue2(comp, "value_string") or "Unknown"
+            break
+        end
+    end
+    
+    local text = "[ E ] Open " .. owner .. "'s Dropped Items"
+    local text_w, text_h = GuiGetTextDimensions(gui, text)
+    
+    -- Position at bottom center of screen (like vanilla pickup prompts)
+    local x = (screen_w - text_w) / 2
+    local y = screen_h - 30
+    
+    -- Draw a semi-transparent background
+    GuiZSetForNextWidget(gui, -50)
+    GuiImageNinePiece(gui, 9000, x - 5, y - 2, text_w + 10, text_h + 4, 0.7,
+        "data/ui_gfx/decorations/9piece0_gray.png", "data/ui_gfx/decorations/9piece0_gray.png")
+    
+    -- Draw the text
+    GuiZSetForNextWidget(gui, -51)
+    GuiText(gui, x, y, text)
+end
+
+-- Get the nearby backpack (for opening via E key)
+function dropped_backpack.get_nearby_backpack()
+    return nearby_backpack
+end
+
 return dropped_backpack
+

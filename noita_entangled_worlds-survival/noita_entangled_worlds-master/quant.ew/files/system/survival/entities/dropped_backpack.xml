@@ -1,9 +1,10 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- Dropped Backpack Entity - Spawned when player dies, contains their spells -->
 <!-- Made fire/damage immune like the game's physics_die.xml -->
+<!-- NOT an item - just a static interactable prop -->
 <Entity 
     name="survival_dropped_backpack"
-    tags="survival_dropped_backpack,teleportable_NOT,item_physics,hittable">
+    tags="survival_dropped_backpack,teleportable_NOT,hittable,prop">
     
     <UIInfoComponent
         name="Dropped Backpack"
@@ -22,10 +23,10 @@
         _tags="enabled_in_world"
         uid="1" 
         allow_sleep="1" 
-        angular_damping="0" 
+        angular_damping="0.5" 
         fixed_rotation="0" 
-        is_bullet="1" 
-        linear_damping="0"
+        is_bullet="0" 
+        linear_damping="0.3"
         auto_clean="0"
         hax_fix_going_through_ground="1"
         on_death_leave_physics_body="0"
@@ -41,8 +42,8 @@
     
     <HitboxComponent
         _tags="enabled_in_world"
-        aabb_min_x="-10" 
-        aabb_max_x="10" 
+        aabb_min_x="-12" 
+        aabb_max_x="12" 
         aabb_min_y="-10" 
         aabb_max_y="10"
     />
@@ -78,21 +79,6 @@
         />
     </DamageModelComponent>
     
-    <InteractableComponent
-        name="survival_dropped_backpack"
-        ui_text="Press E to open"
-        radius="25"
-    />
-    
-    <ItemComponent
-        item_name="Dropped Backpack"
-        play_spinning_animation="0"
-        stats_count_as_item_pick_up="0"
-        custom_pickup_string="Press E to open"
-        play_pick_sound="0"
-        auto_pickup="0"
-    />
-    
     <!-- Spell data storage (set by Lua) -->
     <VariableStorageComponent
         name="spell_data"
@@ -108,10 +94,6 @@
     <VariableStorageComponent
         name="owner_name"
         value_string="Unknown"
-    />
-    
-    <LuaComponent
-        script_interacting="mods/quant.ew/files/system/survival/dropped_backpack_interact.lua"
     />
     
     <LightComponent
