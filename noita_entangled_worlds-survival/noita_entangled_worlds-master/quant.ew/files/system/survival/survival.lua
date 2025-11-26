@@ -222,6 +222,10 @@ function module.handle_player_death(player_entity)
     -- Clear spell inventory (spells are in the backpack now)
     clear_spell_inventory(player_entity)
     
+    -- Disable item throwing/usage during death by disabling ItemComponent on all quick inventory items
+    -- Items stay in inventory but can't be used/thrown (including Kammis - prevents accidental base relocation)
+    disable_quick_inventory_items(player_entity)
+    
     -- Spawn ragdoll for visual feedback
     LoadRagdoll("mods/quant.ew/files/system/player/tmp/" .. ctx.my_id .. "_ragdoll.txt", x, y)
     
@@ -267,7 +271,22 @@ function module.handle_player_death(player_entity)
         EntitySetComponentIsEnabled(player_entity, comp, false)
     end
     
-    -- 3e. Clear all stain effects (blood, slime, etc.) - including on children (cape)
+    -- 3e. Add polymorph immunity during death
+    -- This prevents the player from being polymorphed by broken potions or enemy attacks
+    local polymorph_immunity = EntityAddComponent2(player_entity, "VariableStorageComponent", {
+        name = "survival_polymorph_immunity",
+        value_bool = true,
+    })
+    -- Also add the actual effect that prevents polymorph
+    -- The game checks for YOURPOLYMORPHIMMUNE effect to prevent polymorph
+    local effect_entity = LoadGameEffectEntityTo(player_entity, "data/entities/misc/effect_protection_polymorph.xml")
+    if effect_entity and effect_entity ~= 0 then
+        -- Store the effect entity so we can remove it on respawn
+        death_state.polymorph_immunity_effect = effect_entity
+        print("[Survival] Added polymorph immunity effect")
+    end
+    
+    -- 3f. Clear all stain effects (blood, slime, etc.) - including on children (cape)
     local function clear_all_stains(entity)
         if not entity or not EntityGetIsAlive(entity) then return end
         
@@ -384,6 +403,25 @@ function module.respawn_player()
     for _, comp in ipairs(hitbox_comps) do
         EntitySetComponentIsEnabled(player_entity, comp, true)
     end
+    
+    -- 1d. Remove polymorph immunity effect
+    if death_state.polymorph_immunity_effect and EntityGetIsAlive(death_state.polymorph_immunity_effect) then
+        EntityKill(death_state.polymorph_immunity_effect)
+        print("[Survival] Removed polymorph immunity effect")
+    end
+    death_state.polymorph_immunity_effect = nil
+    
+    -- Also remove the VariableStorageComponent we added
+    local var_comps = EntityGetComponentIncludingDisabled(player_entity, "VariableStorageComponent") or {}
+    for _, comp in ipairs(var_comps) do
+        if ComponentGetValue2(comp, "name") == "survival_polymorph_immunity" then
+            EntityRemoveComponent(player_entity, comp)
+            break
+        end
+    end
+    
+    -- 1e. Re-enable quick inventory items (potions, Kammi, etc.)
+    enable_quick_inventory_items(player_entity)
     
     -- 2. Teleport to spawn point
     EntitySetTransform(player_entity, survival_state.spawn_point.x, survival_state.spawn_point.y)
@@ -558,6 +596,67 @@ function clear_spell_inventory(player_entity)
     end
     
     print("[Survival] Cleared " .. cleared_count .. " spells from inventory")
+end
+
+-- Disable items in quick inventory during death (prevents throwing/using)
+-- Items stay in inventory but can't be interacted with
+function disable_quick_inventory_items(player_entity)
+    local children = EntityGetAllChildren(player_entity) or {}
+    local disabled_count = 0
+    
+    for _, child in ipairs(children) do
+        if EntityGetName(child) == "inventory_quick" then
+            local items = EntityGetAllChildren(child) or {}
+            
+            for _, item in ipairs(items) do
+                -- Disable ItemComponent so item can't be thrown/used
+                local item_comp = EntityGetFirstComponentIncludingDisabled(item, "ItemComponent")
+                if item_comp then
+                    EntitySetComponentIsEnabled(item, item_comp, false)
+                    disabled_count = disabled_count + 1
+                end
+                
+                -- Also disable AbilityComponent to prevent any usage
+                local ability_comp = EntityGetFirstComponentIncludingDisabled(item, "AbilityComponent")
+                if ability_comp then
+                    EntitySetComponentIsEnabled(item, ability_comp, false)
+                end
+            end
+            break
+        end
+    end
+    
+    print("[Survival] Disabled " .. disabled_count .. " items in quick inventory")
+end
+
+-- Re-enable items in quick inventory on respawn
+function enable_quick_inventory_items(player_entity)
+    local children = EntityGetAllChildren(player_entity) or {}
+    local enabled_count = 0
+    
+    for _, child in ipairs(children) do
+        if EntityGetName(child) == "inventory_quick" then
+            local items = EntityGetAllChildren(child) or {}
+            
+            for _, item in ipairs(items) do
+                -- Re-enable ItemComponent
+                local item_comp = EntityGetFirstComponentIncludingDisabled(item, "ItemComponent")
+                if item_comp then
+                    EntitySetComponentIsEnabled(item, item_comp, true)
+                    enabled_count = enabled_count + 1
+                end
+                
+                -- Re-enable AbilityComponent
+                local ability_comp = EntityGetFirstComponentIncludingDisabled(item, "AbilityComponent")
+                if ability_comp then
+                    EntitySetComponentIsEnabled(item, ability_comp, true)
+                end
+            end
+            break
+        end
+    end
+    
+    print("[Survival] Re-enabled " .. enabled_count .. " items in quick inventory")
 end
 
 function give_starter_loadout(player_entity)

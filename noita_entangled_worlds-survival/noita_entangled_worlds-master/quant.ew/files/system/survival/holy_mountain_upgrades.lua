@@ -109,6 +109,13 @@ local function scan_and_spawn_upgrade_statues()
                         -- Tag it so we can identify it
                         EntityAddTag(upgrade_statue, "survival_upgrade_statue")
                         
+                        -- Increase HP to make it more durable (50000 HP)
+                        local damage_model = EntityGetFirstComponentIncludingDisabled(upgrade_statue, "DamageModelComponent")
+                        if damage_model then
+                            ComponentSetValue2(damage_model, "max_hp", 50000)
+                            ComponentSetValue2(damage_model, "hp", 50000)
+                        end
+                        
                         -- Track that we spawned here
                         state.spawned_upgrade_statues[pos_key] = {
                             entity = upgrade_statue,
@@ -227,9 +234,9 @@ local function render_prompt()
     local text = "[ E ] Open Base"
     local text_w, text_h = GuiGetTextDimensions(gui, text)
     
-    -- Center horizontally, position in lower third of screen
+    -- Position at bottom center of screen (standardized across all survival prompts)
     local text_x = (screen_w - text_w) / 2
-    local text_y = screen_h * 0.65
+    local text_y = screen_h - 60
     
     -- Background (NonInteractive so it doesn't block mouse clicks)
     GuiZSetForNextWidget(gui, 1)

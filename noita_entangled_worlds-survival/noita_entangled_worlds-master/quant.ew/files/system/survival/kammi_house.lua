@@ -152,6 +152,18 @@ function kammi_house.track_kammi(entity_id, is_relocation)
     print("[Survival] Tracking Kammi entity: " .. tostring(entity_id) .. " (relocation: " .. tostring(is_relocation or false) .. ")")
 end
 
+-- Clear all tracked Kammis (used during death to prevent accidental base relocation)
+function kammi_house.clear_tracked_kammis()
+    local count = 0
+    for entity_id, _ in pairs(tracked_kammis) do
+        count = count + 1
+    end
+    tracked_kammis = {}
+    if count > 0 then
+        print("[Survival] Cleared " .. count .. " tracked Kammis (death cleanup)")
+    end
+end
+
 -- Try to load persisted house location from globals (survives save/reload)
 function kammi_house.try_load_persisted_house()
     if house_state.placed then
@@ -537,9 +549,9 @@ function kammi_house.render_prompt()
     local text = house_state.prompt_text
     local text_w, text_h = GuiGetTextDimensions(gui, text)
     
-    -- Position at bottom center of screen (like vanilla pickup prompts)
+    -- Position at bottom center of screen (standardized across all survival prompts)
     local x = (screen_w - text_w) / 2
-    local y = screen_h - 30
+    local y = screen_h - 60
     
     -- Draw a semi-transparent background (NonInteractive so it doesn't block mouse clicks)
     GuiZSetForNextWidget(gui, -50)

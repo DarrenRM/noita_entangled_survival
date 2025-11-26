@@ -1222,9 +1222,9 @@ function dropped_backpack.render_prompt()
     local text = "[ E ] Open " .. owner .. "'s Dropped Items"
     local text_w, text_h = GuiGetTextDimensions(gui, text)
     
-    -- Position at bottom center of screen (like vanilla pickup prompts)
+    -- Position at bottom center of screen (standardized across all survival prompts)
     local x = (screen_w - text_w) / 2
-    local y = screen_h - 30
+    local y = screen_h - 60
     
     -- Draw a semi-transparent background (NonInteractive so it doesn't block mouse clicks)
     GuiZSetForNextWidget(gui, -50)
