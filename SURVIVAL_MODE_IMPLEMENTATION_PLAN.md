@@ -12,16 +12,17 @@
 - [x] **Development Environment** - Rust, CMake, 32-bit target configured
 - [x] **Kammi Entity** - Found correct path: `data/entities/items/pickup/safe_haven.xml`
 - [x] **Kammi Spawning** - Player spawns with Kammi item in inventory
-- [x] **Kammi House Teleport** - E key to enter/exit base with zone detection
+- [x] **Kammi House Physical Doors** - Indestructible walls with destructible doorways
 - [x] **Dropped Backpack** - 6x6 UI, death handling, spell serialization working
-- [x] **Indestructible House** - Custom material (500k HP), modified PNG colors
-- [x] **Base Storage System** - Deposit/withdraw items in house inventory zones
+- [x] **Indestructible House** - Custom material (200k HP), modified PNG with door openings
+- [x] **Base Storage System** - Deposit/withdraw items, potions with material persistence
 - [x] **Death System** - 5-second delay, sprite alpha fade, respawn at base
 - [x] **Network Sync** - RPC for house placement, backpacks, storage sync
-
-### 🔄 In Progress
-- [ ] **Persistence** - Save Kammi location across game sessions
-- [ ] **Default Spawn** - Use game starting location if no Kammi placed
+- [x] **Persistence** - Save Kammi location across game sessions using Globals
+- [x] **Default Spawn** - Use game starting location (227, -85) if no Kammi placed
+- [x] **Starter Spells** - Base gets 3 random spells (80% tier 0, 20% tier 1) on first placement
+- [x] **Spell Tooltips** - Basic info (name, description, type, mana, uses)
+- [x] **Potion Handling** - Material type and amount preserved in storage
 
 ### 📋 Not Started
 - [ ] **Storage Chest Item** - Placeable chest that works like base storage
@@ -34,7 +35,12 @@
 - **steam_api64.dll matters**: Must use the DLL from the same release
 - **PixelSceneComponent**: Used to place materials into the world from PNG files
 - **wang_color**: Material colors in PNG map to materials via this property in materials.xml
-- **Zone-based interaction**: Different areas of house trigger different prompts (exit vs inventory)
+- **Zone-based interaction**: Interior zones trigger inventory prompt
+- **Physical doors preferred**: Removed teleport system, using destructible doorways instead
+- **EntityGetFilename quirk**: Returns parent entity's XML for inventory items, need custom getter
+- **Potion materials**: Use `GetMaterialInventoryMainMaterial()` and `AddMaterialInventoryMaterial()`
+- **Spell tiering**: `spawn_level` field in gun_actions.lua determines tier (0=Mines, 1=Coal Pits, etc.)
+- **Second Kammi**: If player finds another Kammi, it spawns as vanilla (not survival base)
 
 ---
 
@@ -42,7 +48,7 @@
 
 This document outlines the comprehensive plan for adding a "Survival Mode" to the Noita Entangled Worlds multiplayer mod. The survival mode transforms the roguelike multiplayer experience into a persistent survival game with:
 
-1. **Kammi House** (called `safe_haven` in game files) - An indestructible base with teleport entry/exit
+1. **Kammi House** (called `safe_haven` in game files) - An indestructible base with physical doorways
 2. **Dropped Backpack System** - Drop items on death, respawn at base
 3. **Placeable Storage Chests** - Shared spell storage for teams
 4. **Launcher Integration** - Toggle survival mode in proxy settings
