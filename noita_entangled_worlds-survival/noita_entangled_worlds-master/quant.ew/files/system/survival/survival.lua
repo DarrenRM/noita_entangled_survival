@@ -322,15 +322,13 @@ function module.handle_player_death(player_entity)
     clear_all_stains(player_entity)
     print("[Survival] Cleared stain effects on player and children")
     
-    -- 4. Kill the cape entity during death
+    -- 4. Kill the cape during death - we'll recreate it on respawn
     -- The cape is a child entity named "cape" with VerletPhysicsComponent
-    -- It doesn't use SpriteComponent, so setting alpha doesn't work
-    -- Killing it is the cleanest solution - player_sync.lua will recreate it on respawn
     local children = EntityGetAllChildren(player_entity) or {}
     for _, child in ipairs(children) do
         if EntityGetName(child) == "cape" then
             EntityKill(child)
-            print("[Survival] Killed cape entity during death")
+            print("[Survival] Killed cape entity")
             break
         end
     end
@@ -345,7 +343,7 @@ function module.handle_player_death(player_entity)
             ComponentSetValue2(sprite, "alpha", 0.0)
         end
         
-        -- Recursively process all children (but cape is already killed)
+        -- Recursively process all children
         local children = EntityGetAllChildren(entity) or {}
         for _, child in ipairs(children) do
             hide_player_visuals(child)
@@ -373,7 +371,6 @@ function module.respawn_player()
     print("[Survival] Respawning player...")
     
     -- Helper function to restore visuals (sprites)
-    -- Note: Cape was killed on death and will be auto-recreated by player_sync.lua
     local function restore_player_visuals(entity)
         if not entity or not EntityGetIsAlive(entity) then return end
         
@@ -388,6 +385,16 @@ function module.respawn_player()
         for _, child in ipairs(children) do
             restore_player_visuals(child)
         end
+    end
+    
+    -- Recreate the cape (we killed it during death)
+    -- Use the same cape file that player_sync.lua uses
+    local x, y = EntityGetTransform(player_entity)
+    local cape_file = "mods/quant.ew/files/system/player/tmp/" .. ctx.my_id .. "_cape.xml"
+    local new_cape = EntityLoad(cape_file, x, y)
+    if new_cape and new_cape ~= 0 then
+        EntityAddChild(player_entity, new_cape)
+        print("[Survival] Recreated cape entity")
     end
     
     -- 1. Re-enable controls
@@ -495,9 +502,8 @@ function module.respawn_player()
     end
     
     -- 7. Restore player visuals AFTER cosmetics (so alpha is correct)
-    -- Note: Cape was killed on death and will be auto-recreated by player_sync.lua
     restore_player_visuals(player_entity)
-    print("[Survival] Restored player visuals (sprites)")
+    print("[Survival] Restored player visuals (sprites + cape)")
     
     -- 7b. Fix inventory item sprites - disable "enabled_in_hand" on all inventory items
     -- This prevents items from appearing stuck to the player
@@ -823,6 +829,15 @@ function module.on_world_update()
             -- Keep player at death location during countdown
             if death_state.death_location and ctx.my_player.entity then
                 EntitySetTransform(ctx.my_player.entity, death_state.death_location.x, death_state.death_location.y)
+                
+                -- Kill cape if player_sync.lua recreated it
+                local children = EntityGetAllChildren(ctx.my_player.entity) or {}
+                for _, child in ipairs(children) do
+                    if EntityGetName(child) == "cape" then
+                        EntityKill(child)
+                        break
+                    end
+                end
             end
             
             return -- Skip other updates while dead

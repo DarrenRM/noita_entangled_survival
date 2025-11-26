@@ -76,7 +76,9 @@
 - **Item count vs slot check**: Must count actual items by type, not just check slot occupancy
 - **Cape entity**: Child entity named "cape" with `VerletPhysicsComponent` - no SpriteComponent, renders via cloth physics
 - **Cape stains**: Stains stored in `VerletPhysicsComponent.colors` array, not `SpriteStainsComponent`
-- **Cape visibility**: Setting sprite alpha doesn't work; must kill cape entity (player_sync.lua auto-recreates)
+- **Cape visibility**: Setting sprite alpha doesn't work on cape (no SpriteComponent)
+- **Cape death handling**: Must kill cape every frame during death (player_sync.lua recreates it if missing), then manually recreate fresh cape on respawn using `mods/quant.ew/files/system/player/tmp/{peer_id}_cape.xml`
+- **Vanilla death vs survival death**: Vanilla kills player entity (cape destroyed as child), survival keeps player alive but hidden (cape persists unless explicitly killed)
 - **E prompt priority**: Vanilla items (25px radius) > dropped backpacks > base inventory to avoid overlapping prompts
 - **Polymorph immunity**: Use `effect_protection_polymorph.xml` game effect during death countdown
 - **Quick inventory items**: Disable `ItemComponent` and `AbilityComponent` during death to prevent use/drop
