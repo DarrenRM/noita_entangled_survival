@@ -3,7 +3,7 @@
 <!-- The wood material has been replaced with survival_wood_indestructible -->
 <Entity>
     <PixelSceneComponent
-        pixel_scene="mods/quant.ew/files/system/survival/biome_impl/safe_haven_indestructible.png"
+        pixel_scene="mods/quant.ew/files/system/survival/biome_impl/safe_haven_indestructible_doors.png"
         pixel_scene_visual="mods/quant.ew/files/system/survival/biome_impl/safe_haven_visual.png"
         pixel_scene_background="mods/quant.ew/files/system/survival/biome_impl/safe_haven_background.png"
         offset_x="-80"

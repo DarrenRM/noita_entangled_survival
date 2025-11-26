@@ -173,26 +173,32 @@ function module.handle_player_death(player_entity)
         ComponentSetValue2(inventory2, "mActualActiveItem", 0)
     end
     
-    -- 4. Make player semi-transparent during death countdown (20% alpha)
-    -- Recursive function to set alpha on entity and ALL descendants
-    local function set_all_sprite_alpha_recursive(entity, alpha)
+    -- 4. Make player semi-transparent during death countdown
+    -- This includes sprites AND the cape (which uses VerletPhysicsComponent)
+    local function hide_player_visuals(entity)
         if not entity or not EntityGetIsAlive(entity) then return end
         
         -- Set alpha on this entity's sprites
         local sprites = EntityGetComponentIncludingDisabled(entity, "SpriteComponent") or {}
         for _, sprite in ipairs(sprites) do
-            ComponentSetValue2(sprite, "alpha", alpha)
+            ComponentSetValue2(sprite, "alpha", 0.2)
+        end
+        
+        -- Disable VerletPhysicsComponent (cape cloth physics)
+        local verlets = EntityGetComponentIncludingDisabled(entity, "VerletPhysicsComponent") or {}
+        for _, verlet in ipairs(verlets) do
+            EntitySetComponentIsEnabled(entity, verlet, false)
         end
         
         -- Recursively process all children
         local children = EntityGetAllChildren(entity) or {}
         for _, child in ipairs(children) do
-            set_all_sprite_alpha_recursive(child, alpha)
+            hide_player_visuals(child)
         end
     end
     
-    set_all_sprite_alpha_recursive(player_entity, 0.2)  -- 20% visible
-    print("[Survival] Set player alpha to 20%")
+    hide_player_visuals(player_entity)
+    print("[Survival] Hid player visuals (sprites + cape)")
     
     -- 5. Keep player at death location during countdown
     EntitySetTransform(player_entity, x, y)
@@ -211,41 +217,45 @@ function module.respawn_player()
     
     print("[Survival] Respawning player...")
     
+    -- Helper function to restore visuals (sprites + cape)
+    local function restore_player_visuals(entity)
+        if not entity or not EntityGetIsAlive(entity) then return end
+        
+        -- Restore alpha on sprites
+        local sprites = EntityGetComponentIncludingDisabled(entity, "SpriteComponent") or {}
+        for _, sprite in ipairs(sprites) do
+            ComponentSetValue2(sprite, "alpha", 1.0)
+        end
+        
+        -- Re-enable VerletPhysicsComponent (cape cloth physics)
+        local verlets = EntityGetComponentIncludingDisabled(entity, "VerletPhysicsComponent") or {}
+        for _, verlet in ipairs(verlets) do
+            EntitySetComponentIsEnabled(entity, verlet, true)
+        end
+        
+        -- Recursively process all children
+        local children = EntityGetAllChildren(entity) or {}
+        for _, child in ipairs(children) do
+            restore_player_visuals(child)
+        end
+    end
+    
     -- 1. Re-enable controls
     local controls = EntityGetFirstComponentIncludingDisabled(player_entity, "ControlsComponent")
     if controls then
         ComponentSetValue2(controls, "enabled", true)
     end
     
-    -- 2. Restore player alpha to 100%
-    -- Recursive function to set alpha on entity and ALL descendants
-    local function set_all_sprite_alpha_recursive(entity, alpha)
-        if not entity or not EntityGetIsAlive(entity) then return end
-        
-        local sprites = EntityGetComponentIncludingDisabled(entity, "SpriteComponent") or {}
-        for _, sprite in ipairs(sprites) do
-            ComponentSetValue2(sprite, "alpha", alpha)
-        end
-        
-        local children = EntityGetAllChildren(entity) or {}
-        for _, child in ipairs(children) do
-            set_all_sprite_alpha_recursive(child, alpha)
-        end
-    end
-    
-    set_all_sprite_alpha_recursive(player_entity, 1.0)  -- 100% visible
-    print("[Survival] Restored player alpha to 100%")
-    
-    -- 3. Teleport to spawn point
+    -- 2. Teleport to spawn point
     EntitySetTransform(player_entity, survival_state.spawn_point.x, survival_state.spawn_point.y)
     
-    -- 4. Reset velocity
+    -- 3. Reset velocity
     local char_comp = EntityGetFirstComponentIncludingDisabled(player_entity, "CharacterDataComponent")
     if char_comp then
         ComponentSetValue2(char_comp, "mVelocity", 0, 0)
     end
     
-    -- 5. Set health to 50% and give brief spawn protection
+    -- 4. Set health to 50% and give brief spawn protection
     local damage_model = EntityGetFirstComponentIncludingDisabled(player_entity, "DamageModelComponent")
     if damage_model then
         local max_hp = ComponentGetValue2(damage_model, "max_hp")
@@ -257,10 +267,10 @@ function module.respawn_player()
         ComponentSetValue2(damage_model, "air_in_lungs", ComponentGetValue2(damage_model, "air_in_lungs_max"))
     end
     
-    -- 6. Give starter wands
+    -- 5. Give starter wands
     give_starter_loadout(player_entity)
     
-    -- 7. Restore player colors/cosmetics (EW custom sprites)
+    -- 6. Restore player colors/cosmetics (EW custom sprites)
     -- This restores the player's chosen color from the launcher
     local cos = dofile_once("mods/quant.ew/files/system/player/player_cosmetics.lua")
     if cos then
@@ -269,12 +279,16 @@ function module.respawn_player()
         print("[Survival] Restored player cosmetics")
     end
     
-    -- 7b. Mark player as inside the house (for enter/exit prompt logic)
+    -- 7. Restore player visuals AFTER cosmetics (so alpha is correct)
+    restore_player_visuals(player_entity)
+    print("[Survival] Restored player visuals (sprites + cape)")
+    
+    -- 8. Mark player as inside the house
     if kammi_house then
         kammi_house.set_player_inside(true)
     end
     
-    -- 8. Notify other players
+    -- 9. Notify other players
     rpc.player_respawned(ctx.my_id, survival_state.spawn_point.x, survival_state.spawn_point.y)
     
     GamePrint("You respawned at base! Your items are at death location.")
@@ -461,6 +475,11 @@ function module.set_house_placed(x, y)
     end
     
     GameAddFlagRun("survival_house_placed")
+    
+    -- Generate starter spells in base storage (only on first placement)
+    if base_storage then
+        base_storage.on_house_placed()
+    end
     
     -- Sync to other players
     rpc.house_placed(x, y)

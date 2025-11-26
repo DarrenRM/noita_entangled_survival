@@ -636,8 +636,8 @@ function module.on_world_update_host()
         if gameover_primed and not any_player_alive then
             -- In survival mode, we respawn, so don't end the game just because everyone is temporarily dead
             if not ctx.proxy_opt.survival_mode then
-                print("Triggering a game over")
-                rpc.trigger_game_over("No players are alive")
+            print("Triggering a game over")
+            rpc.trigger_game_over("No players are alive")
             end
         end
     end

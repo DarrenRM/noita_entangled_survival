@@ -9,6 +9,19 @@ local dropped_backpack = {}
 
 -- Build spell lookup table (same approach as EZWand.lua)
 local spell_lookup = {}
+
+-- Action type names for display
+local ACTION_TYPE_NAMES = {
+    [0] = "$inventory_actiontype_projectile",      -- ACTION_TYPE_PROJECTILE
+    [1] = "$inventory_actiontype_staticprojectile", -- ACTION_TYPE_STATIC_PROJECTILE
+    [2] = "$inventory_actiontype_modifier",         -- ACTION_TYPE_MODIFIER
+    [3] = "$inventory_actiontype_drawmany",         -- ACTION_TYPE_DRAW_MANY
+    [4] = "$inventory_actiontype_material",         -- ACTION_TYPE_MATERIAL
+    [5] = "$inventory_actiontype_other",            -- ACTION_TYPE_OTHER
+    [6] = "$inventory_actiontype_utility",          -- ACTION_TYPE_UTILITY
+    [7] = "$inventory_actiontype_passive",          -- ACTION_TYPE_PASSIVE
+}
+
 local function init_spell_lookup()
     if next(spell_lookup) then return end  -- Already initialized
     
@@ -19,6 +32,9 @@ local function init_spell_lookup()
                 icon = action.sprite,
                 type = action.type,
                 name = action.name,
+                description = action.description or "",
+                mana = action.mana or 0,
+                max_uses = action.max_uses or -1,
             }
         end
         print("[Survival] Spell lookup initialized with " .. #actions .. " spells")
@@ -498,8 +514,13 @@ function dropped_backpack.render_ui()
     local grid_x = panel_x + 10
     local grid_y = panel_y + header_h
     
+    -- Initialize spell lookup
+    init_spell_lookup()
+    
     -- Render 6x6 grid (always show all slots)
     local slot_index = 1
+    local hovered_spell = nil
+    
     for row = 0, GRID_ROWS - 1 do
         for col = 0, GRID_COLS - 1 do
             local sx = grid_x + col * (SLOT_SIZE + SLOT_PADDING)
@@ -510,9 +531,7 @@ function dropped_backpack.render_ui()
             -- If there's a spell in this slot
             if open_backpack_spells and slot_index <= #open_backpack_spells then
                 local spell = open_backpack_spells[slot_index]
-                
-                -- Initialize spell lookup if needed
-                init_spell_lookup()
+                local current_slot = slot_index  -- Capture for click handler
                 
                 -- Get icon from spell_lookup (same as EZWand.lua and InventoryBags)
                 local icon_path = "data/ui_gfx/gun_actions/unidentified.png"
@@ -537,22 +556,14 @@ function dropped_backpack.render_ui()
                 GuiImage(gui, widget_id + 500, icon_x, icon_y, icon_path, 1, 1, 1)
                 
                 if clicked then
-                    print("[Survival] Taking spell from slot " .. slot_index)
-                    dropped_backpack.take_spell(slot_index)
+                    print("[Survival] Taking spell from slot " .. current_slot)
+                    dropped_backpack.take_spell(current_slot)
                     return  -- Return to refresh UI
                 end
                 
-                -- Tooltip on hover
+                -- Track hovered spell for tooltip
                 if hovered and spell then
-                    local display_name = spell.action_id or "Spell"
-                    -- Try to get localized name from lookup
-                    if spell.action_id and spell_lookup[spell.action_id] then
-                        local lookup_name = spell_lookup[spell.action_id].name
-                        if lookup_name and lookup_name ~= "" then
-                            display_name = GameTextGetTranslatedOrNot(lookup_name)
-                        end
-                    end
-                    GuiTooltip(gui, display_name, "Click to take")
+                    hovered_spell = spell
                 end
             else
                 -- Empty slot background
@@ -561,6 +572,76 @@ function dropped_backpack.render_ui()
             
             slot_index = slot_index + 1
         end
+    end
+    
+    -- Render tooltip for hovered spell (like the game's inventory)
+    if hovered_spell then
+        local tooltip_x = panel_x + panel_w + 5
+        local tooltip_y = panel_y
+        
+        -- Helper function for text with shadow
+        local function gui_text_shadow(x, y, text, z)
+            z = z or -101
+            GuiColorSetForNextWidget(gui, 0.8, 0.8, 0.8, 1)
+            GuiZSetForNextWidget(gui, z)
+            GuiText(gui, x, y, text)
+        end
+        
+        GuiBeginAutoBox(gui)
+        GuiLayoutBeginHorizontal(gui, tooltip_x, tooltip_y, true)
+        GuiLayoutBeginVertical(gui, 0, 0)
+        
+        local lookup = spell_lookup[hovered_spell.action_id]
+        if lookup then
+            -- Spell name (uppercase)
+            local spell_name = GameTextGetTranslatedOrNot(lookup.name or hovered_spell.action_id)
+            GuiColorSetForNextWidget(gui, 1, 1, 1, 1)
+            GuiZSetForNextWidget(gui, -101)
+            GuiText(gui, 0, 0, spell_name:upper())
+            
+            -- Description
+            local desc = GameTextGetTranslatedOrNot(lookup.description or "")
+            if desc and desc ~= "" then
+                GuiZSetForNextWidget(gui, -101)
+                GuiText(gui, 0, -4, " ")
+                GuiColorSetForNextWidget(gui, 0.7, 0.7, 0.7, 1)
+                GuiZSetForNextWidget(gui, -101)
+                GuiText(gui, 0, 0, desc)
+            end
+            
+            -- Spacer
+            GuiZSetForNextWidget(gui, -101)
+            GuiText(gui, 0, -4, " ")
+            
+            -- Type
+            local type_name = ACTION_TYPE_NAMES[lookup.type] or "$inventory_actiontype_other"
+            type_name = GameTextGetTranslatedOrNot(type_name)
+            gui_text_shadow(0, 0, GameTextGetTranslatedOrNot("$inventory_actiontype") .. ": " .. type_name)
+            
+            -- Mana
+            gui_text_shadow(0, 0, GameTextGetTranslatedOrNot("$inventory_manadrain") .. ": " .. tostring(lookup.mana))
+            
+            -- Uses remaining (if limited)
+            if lookup.max_uses and lookup.max_uses > 0 then
+                gui_text_shadow(0, 0, GameTextGetTranslatedOrNot("$inventory_usesremaining") .. ": " .. tostring(lookup.max_uses))
+            end
+        else
+            -- Fallback for unknown spell
+            GuiZSetForNextWidget(gui, -101)
+            GuiText(gui, 0, 0, (hovered_spell.action_id or "SPELL"):upper())
+        end
+        
+        -- Footer: Click to take
+        GuiZSetForNextWidget(gui, -101)
+        GuiText(gui, 0, -4, " ")
+        GuiColorSetForNextWidget(gui, 0.6, 0.6, 0.6, 1)
+        GuiZSetForNextWidget(gui, -101)
+        GuiText(gui, 0, 0, "Click to take")
+        
+        GuiLayoutEnd(gui)
+        GuiLayoutEnd(gui)
+        GuiZSetForNextWidget(gui, -100)
+        GuiEndAutoBoxNinePiece(gui)
     end
     
     -- Footer: Take All button and item count

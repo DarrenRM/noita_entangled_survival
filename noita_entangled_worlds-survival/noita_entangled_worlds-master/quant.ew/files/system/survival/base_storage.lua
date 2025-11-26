@@ -1,7 +1,7 @@
 -- Base Storage System for Survival Mode
 -- Provides a shared inventory storage at the Kammi house base
--- Players can deposit items by dropping them in the blue zones (left/right wings)
--- Players can withdraw items via a 6x6 inventory UI
+-- Players can deposit items by dropping them inside the house
+-- Players can withdraw items via a 6x6 inventory UI (press E inside house)
 
 local rpc = net.new_rpc_namespace()
 
@@ -10,29 +10,8 @@ local base_storage = {}
 -- Reference to kammi_house module (set by survival.lua)
 local kammi_house = nil
 
-function base_storage.set_kammi_house(kh)
-    kammi_house = kh
-end
-
--- Build spell lookup table (same approach as EZWand.lua)
-local spell_lookup = {}
-local function init_spell_lookup()
-    if next(spell_lookup) then return end  -- Already initialized
-    
-    dofile_once("data/scripts/gun/gun_actions.lua")
-    if actions then
-        for i, action in ipairs(actions) do
-            spell_lookup[action.id] = {
-                icon = action.sprite,
-                type = action.type,
-                name = action.name,
-            }
-        end
-        print("[Survival] Base storage: Spell lookup initialized with " .. #actions .. " spells")
-    end
-end
-
 -- Storage state (persists per session, synced across players)
+-- MUST be defined before functions that use it
 local storage_state = {
     items = {},  -- Array of {action_id, ui_sprite, item_type, filename}
     max_items = 36,  -- 6x6 grid
@@ -48,16 +27,165 @@ local GRID_ROWS = 6
 local SLOT_SIZE = 18
 local SLOT_PADDING = 1
 
--- Deposit detection settings
-local DEPOSIT_CHECK_INTERVAL = 30  -- Check every 30 frames (0.5 seconds)
+-- Deposit check interval (frames)
+local DEPOSIT_CHECK_INTERVAL = 30  -- Check every 0.5 seconds
 local last_deposit_check = 0
+
+function base_storage.set_kammi_house(kh)
+    kammi_house = kh
+end
+
+-- Build spell lookup table (same approach as EZWand.lua)
+local spell_lookup = {}
+
+-- Action type names for display
+local ACTION_TYPE_NAMES = {
+    [0] = "$inventory_actiontype_projectile",      -- ACTION_TYPE_PROJECTILE
+    [1] = "$inventory_actiontype_staticprojectile", -- ACTION_TYPE_STATIC_PROJECTILE
+    [2] = "$inventory_actiontype_modifier",         -- ACTION_TYPE_MODIFIER
+    [3] = "$inventory_actiontype_drawmany",         -- ACTION_TYPE_DRAW_MANY
+    [4] = "$inventory_actiontype_material",         -- ACTION_TYPE_MATERIAL
+    [5] = "$inventory_actiontype_other",            -- ACTION_TYPE_OTHER
+    [6] = "$inventory_actiontype_utility",          -- ACTION_TYPE_UTILITY
+    [7] = "$inventory_actiontype_passive",          -- ACTION_TYPE_PASSIVE
+}
+
+-- Action type icons
+local ACTION_TYPE_ICONS = {
+    [0] = "data/ui_gfx/inventory/item_bg_projectile.png",
+    [1] = "data/ui_gfx/inventory/item_bg_static_projectile.png",
+    [2] = "data/ui_gfx/inventory/item_bg_modifier.png",
+    [3] = "data/ui_gfx/inventory/item_bg_draw_many.png",
+    [4] = "data/ui_gfx/inventory/item_bg_material.png",
+    [5] = "data/ui_gfx/inventory/item_bg_other.png",
+    [6] = "data/ui_gfx/inventory/item_bg_utility.png",
+    [7] = "data/ui_gfx/inventory/item_bg_passive.png",
+}
+
+-- Store the full actions table for random spell generation
+local all_actions = nil
+
+local function init_spell_lookup()
+    if next(spell_lookup) then return end  -- Already initialized
+    
+    dofile_once("data/scripts/gun/gun_actions.lua")
+    if actions then
+        all_actions = actions  -- Keep reference for random spell generation
+        for i, action in ipairs(actions) do
+            spell_lookup[action.id] = {
+                icon = action.sprite,
+                type = action.type,
+                name = action.name,
+                description = action.description or "",
+                mana = action.mana or 0,
+                max_uses = action.max_uses or -1,
+                price = action.price or 0,
+                spawn_level = action.spawn_level or "",
+                spawn_probability = action.spawn_probability or "",
+            }
+        end
+        print("[Survival] Base storage: Spell lookup initialized with " .. #actions .. " spells")
+    end
+end
+
+-- Get spells that can spawn at a given tier
+local function get_spells_for_tier(tier)
+    init_spell_lookup()
+    if not all_actions then return {} end
+    
+    local valid_spells = {}
+    
+    for _, action in ipairs(all_actions) do
+        if action.spawn_level and action.spawn_level ~= "" then
+            -- Parse spawn_level string (e.g., "0,1,2,3")
+            local levels = {}
+            for level in string.gmatch(action.spawn_level, "([^,]+)") do
+                levels[tonumber(level)] = true
+            end
+            
+            -- Check if this spell can spawn at the requested tier
+            if levels[tier] then
+                table.insert(valid_spells, action)
+            end
+        end
+    end
+    
+    return valid_spells
+end
+
+-- Generate random starter spells for the base
+function base_storage.generate_starter_spells(count)
+    count = count or 3
+    
+    -- Use world seed for consistency
+    local x, y = 0, 0
+    if kammi_house then
+        local pos = kammi_house.get_position()
+        if pos then
+            x, y = pos.x, pos.y
+        end
+    end
+    SetRandomSeed(x + GameGetFrameNum(), y + 12345)
+    
+    -- Get tier 0 and tier 1 spells
+    local tier0_spells = get_spells_for_tier(0)
+    local tier1_spells = get_spells_for_tier(1)
+    
+    print("[Survival] Found " .. #tier0_spells .. " tier 0 spells, " .. #tier1_spells .. " tier 1 spells")
+    
+    if #tier0_spells == 0 then
+        print("[Survival] WARNING: No tier 0 spells found!")
+        return
+    end
+    
+    local added_count = 0
+    for i = 1, count do
+        -- 20% chance for tier 1, 80% chance for tier 0
+        local use_tier1 = Random(1, 100) <= 20 and #tier1_spells > 0
+        local spell_pool = use_tier1 and tier1_spells or tier0_spells
+        
+        if #spell_pool > 0 then
+            local random_spell = spell_pool[Random(1, #spell_pool)]
+            
+            -- Create item data for storage
+            local item_data = {
+                item_type = "spell",
+                action_id = random_spell.id,
+                ui_sprite = random_spell.sprite or "",
+                item_name = random_spell.name or "",
+                filename = "",
+                material = "",
+                material_amount = 0,
+            }
+            
+            -- Add to storage
+            if #storage_state.items < storage_state.max_items then
+                table.insert(storage_state.items, item_data)
+                added_count = added_count + 1
+                
+                local tier_str = use_tier1 and "tier 1" or "tier 0"
+                print("[Survival] Added starter spell: " .. random_spell.id .. " (" .. tier_str .. ")")
+            end
+        end
+    end
+    
+    return added_count
+end
+
+-- Called when house is first placed (by kammi_house module)
+function base_storage.on_house_placed()
+    -- Only generate starter spells if storage is empty (first time setup)
+    if #storage_state.items == 0 then
+        base_storage.generate_starter_spells(3)
+    end
+end
 
 -- ============================================================================
 -- DEPOSIT SYSTEM (Detect items dropped in inventory zones)
 -- ============================================================================
 
 -- Debug flag (set to true to enable verbose logging)
-local DEBUG_DEPOSITS = true
+local DEBUG_DEPOSITS = false
 local last_debug_frame = 0
 
 function base_storage.check_for_deposits()
@@ -89,17 +217,18 @@ function base_storage.check_for_deposits()
         end
         if not zones then
             print("[Survival] DEBUG: zones is nil")
-        else
-            print("[Survival] DEBUG: zones.inventory_left = x:" .. zones.inventory_left.x_min .. " to " .. zones.inventory_left.x_max)
+        elseif zones.inventory then
+            print("[Survival] DEBUG: zones.inventory = x:" .. zones.inventory.x_min .. " to " .. zones.inventory.x_max .. 
+                  " y:" .. zones.inventory.y_min .. " to " .. zones.inventory.y_max)
         end
     end
     
-    if not house_pos or not zones then
+    if not house_pos or not zones or not zones.inventory then
         return
     end
     
-    -- Define deposit area (combine both inventory zones)
-    local deposit_zones = { zones.inventory_left, zones.inventory_right }
+    -- Define deposit area (single inventory zone covering house interior)
+    local deposit_zones = { zones.inventory }
     
     -- Find items that can be deposited
     local deposited_any = false
@@ -143,6 +272,35 @@ function base_storage.try_deposit_item(entity_id, house_pos, zones, item_type)
         return false
     end
     
+    -- Skip items that were just withdrawn from storage (prevents re-eating)
+    if EntityHasTag(entity_id, "survival_just_withdrawn") then
+        -- Check if the protection timer has expired
+        local timer_comp = EntityGetFirstComponentIncludingDisabled(entity_id, "VariableStorageComponent", "survival_withdraw_timer")
+        if timer_comp then
+            local expire_frame = ComponentGetValue2(timer_comp, "value_int")
+            local current_frame = GameGetFrameNum()
+            if current_frame >= expire_frame then
+                -- Timer expired, remove the protection
+                EntityRemoveTag(entity_id, "survival_just_withdrawn")
+                EntityRemoveComponent(entity_id, timer_comp)
+                print("[Survival] Protection expired for entity " .. tostring(entity_id))
+                -- Continue to deposit check below
+            else
+                -- Still protected, skip this item
+                if DEBUG_DEPOSITS then
+                    print("[Survival] Item " .. tostring(entity_id) .. " still protected, " .. (expire_frame - current_frame) .. " frames left")
+                end
+                return false
+            end
+        else
+            -- Has tag but no timer - still skip it for safety
+            if DEBUG_DEPOSITS then
+                print("[Survival] Item " .. tostring(entity_id) .. " has protection tag but no timer")
+            end
+            return false
+        end
+    end
+    
     -- Check if item is "in world" (has physics, not in inventory)
     local in_world = false
     if item_type == "spell" then
@@ -159,6 +317,11 @@ function base_storage.try_deposit_item(entity_id, house_pos, zones, item_type)
     
     -- Check if storage is full
     if #storage_state.items >= storage_state.max_items then
+        -- Only show message once per item (tag it so we don't warn again)
+        if not EntityHasTag(entity_id, "survival_storage_full_warned") then
+            EntityAddTag(entity_id, "survival_storage_full_warned")
+            GamePrint("Base storage is full! (36/36)")
+        end
         return false
     end
     
@@ -227,6 +390,44 @@ function base_storage.try_deposit_item(entity_id, house_pos, zones, item_type)
     return true
 end
 
+-- Map entity tags to their XML file paths
+-- This is needed because EntityGetFilename returns the wrong value for inventory items
+local ITEM_TAG_TO_FILE = {
+    potion = "data/entities/items/pickup/potion.xml",
+    potion_secret = "data/entities/items/pickup/potion_secret.xml",
+    powder_stash = "data/entities/items/pickup/powder_stash.xml",
+    tablet = "data/entities/items/pickup/tablet.xml",
+    runestone = "data/entities/items/pickup/runestone.xml",
+    broken_wand = "data/entities/items/pickup/broken_wand.xml",
+    key = "data/entities/items/pickup/key.xml",
+    orb = "data/entities/items/pickup/orb.xml",
+    -- Add more as needed
+}
+
+function base_storage.get_item_filename(entity_id)
+    -- First, try to identify by tags (most reliable for inventory items)
+    for tag, filepath in pairs(ITEM_TAG_TO_FILE) do
+        if EntityHasTag(entity_id, tag) then
+            return filepath
+        end
+    end
+    
+    -- Fallback: try EntityGetFilename but validate it's not the player
+    local filename = EntityGetFilename(entity_id)
+    if filename and filename ~= "" and not string.find(filename, "player.xml") then
+        return filename
+    end
+    
+    -- Last resort: check for specific components to guess the type
+    -- MaterialInventoryComponent usually means it's a potion-like container
+    local mat_inv = EntityGetFirstComponentIncludingDisabled(entity_id, "MaterialInventoryComponent")
+    if mat_inv then
+        return "data/entities/items/pickup/potion.xml"
+    end
+    
+    return nil
+end
+
 function base_storage.serialize_item(entity_id, item_type)
     local item_data = {
         item_type = item_type,
@@ -234,6 +435,8 @@ function base_storage.serialize_item(entity_id, item_type)
         ui_sprite = "",
         item_name = "",
         filename = "",
+        material = "",  -- For potions/powder stashes
+        material_amount = 0,
     }
     
     if item_type == "spell" then
@@ -257,7 +460,7 @@ function base_storage.serialize_item(entity_id, item_type)
         
     elseif item_type == "wand" then
         -- For wands, we store the filename to reload them
-        item_data.filename = EntityGetFilename(entity_id) or ""
+        item_data.filename = base_storage.get_item_filename(entity_id) or ""
         
         local item_comp = EntityGetFirstComponentIncludingDisabled(entity_id, "ItemComponent")
         if item_comp then
@@ -277,20 +480,49 @@ function base_storage.serialize_item(entity_id, item_type)
         -- For now, we just store basic info
         
     else
-        -- Generic item
-        item_data.filename = EntityGetFilename(entity_id) or ""
+        -- Generic item - use our safe filename getter
+        item_data.filename = base_storage.get_item_filename(entity_id) or ""
         
         local item_comp = EntityGetFirstComponentIncludingDisabled(entity_id, "ItemComponent")
         if item_comp then
             item_data.ui_sprite = ComponentGetValue2(item_comp, "ui_sprite") or ""
             item_data.item_name = ComponentGetValue2(item_comp, "item_name") or ""
         end
+        
+        -- For potions/powder stashes, save the material contents
+        if EntityHasTag(entity_id, "potion") or EntityHasTag(entity_id, "powder_stash") then
+            local material = GetMaterialInventoryMainMaterial(entity_id)
+            if material and material ~= 0 then
+                item_data.material = CellFactory_GetName(material)
+                -- Get the amount of material
+                local mat_inv = EntityGetFirstComponentIncludingDisabled(entity_id, "MaterialInventoryComponent")
+                if mat_inv then
+                    -- Get count_per_material_type to find the amount
+                    local count = ComponentGetValue2(mat_inv, "count_per_material_type")
+                    if count and material < #count then
+                        item_data.material_amount = count[material + 1] or 1000  -- +1 for Lua 1-indexing
+                    else
+                        item_data.material_amount = 1000  -- Default
+                    end
+                end
+                -- Update the display name to include material
+                local mat_name = GameTextGetTranslatedOrNot("$mat_" .. item_data.material)
+                if mat_name and mat_name ~= "" then
+                    item_data.item_name = mat_name
+                end
+                -- Build a better UI sprite path for the material if possible
+                item_data.ui_sprite = "data/ui_gfx/items/potion.png"  -- Default potion icon
+            end
+        end
     end
     
     -- Validate - need at least action_id or filename
     if item_data.action_id == "" and item_data.filename == "" then
+        print("[Survival] serialize_item: Failed to get filename for entity " .. tostring(entity_id))
         return nil
     end
+    
+    print("[Survival] serialize_item: type=" .. item_type .. " filename=" .. item_data.filename .. " action_id=" .. item_data.action_id .. " material=" .. tostring(item_data.material))
     
     return item_data
 end
@@ -312,54 +544,137 @@ function base_storage.take_item(slot_index)
     local player_entity = ctx.my_player.entity
     local x, y = EntityGetTransform(player_entity)
     
-    local spawned_entity = nil
+    -- Find the appropriate inventory
+    local children = EntityGetAllChildren(player_entity) or {}
+    local inventory_quick = nil
+    local inventory_full = nil
     
-    if item_data.item_type == "spell" and item_data.action_id ~= "" then
-        -- Spawn spell card
-        spawned_entity = CreateItemActionEntity(item_data.action_id, x, y)
-        
-    elseif item_data.filename and item_data.filename ~= "" then
-        -- Spawn from filename (wands, items)
-        spawned_entity = EntityLoad(item_data.filename, x, y)
+    for _, child in ipairs(children) do
+        local name = EntityGetName(child)
+        if name == "inventory_quick" then
+            inventory_quick = child
+        elseif name == "inventory_full" then
+            inventory_full = child
+        end
     end
     
-    if spawned_entity and spawned_entity ~= 0 then
-        -- For spells, add to inventory
-        if item_data.item_type == "spell" then
-            local children = EntityGetAllChildren(player_entity) or {}
-            for _, child in ipairs(children) do
-                if EntityGetName(child) == "inventory_full" then
-                    EntityAddChild(child, spawned_entity)
-                    
-                    local item_comp = EntityGetFirstComponentIncludingDisabled(spawned_entity, "ItemComponent")
-                    if item_comp then
-                        local empty_slot = base_storage.find_empty_spell_slot(player_entity)
-                        ComponentSetValue2(item_comp, "inventory_slot", empty_slot.x, empty_slot.y)
-                        ComponentSetValue2(item_comp, "has_been_picked_by_player", true)
-                    end
-                    
-                    EntitySetComponentsWithTagEnabled(spawned_entity, "enabled_in_world", false)
-                    EntitySetComponentsWithTagEnabled(spawned_entity, "enabled_in_hand", false)
-                    EntitySetComponentsWithTagEnabled(spawned_entity, "enabled_in_inventory", true)
-                    break
-                end
-            end
+    print("[Survival] take_item: type=" .. tostring(item_data.item_type) .. " inv_quick=" .. tostring(inventory_quick) .. " inv_full=" .. tostring(inventory_full))
+    
+    -- For items (potions, wands, etc), add directly to inventory_quick
+    if item_data.item_type == "item" or item_data.item_type == "wand" then
+        if not inventory_quick then
+            GamePrint("Error: No item inventory found!")
+            return false
         end
-        -- Wands and items spawn at player position and can be picked up normally
         
-        -- Remove from storage
+        -- Check for empty slot first
+        local empty_slot = base_storage.find_empty_quick_slot(player_entity)
+        if not empty_slot then
+            GamePrint("Inventory full!")
+            return false
+        end
+        
+        print("[Survival] take_item: Loading filename: " .. tostring(item_data.filename) .. " material: " .. tostring(item_data.material))
+        
+        -- For potions, use potion_empty.xml as base and fill with the correct material
+        local filename_to_load = item_data.filename
+        if item_data.material and item_data.material ~= "" then
+            -- Use empty potion as base so it doesn't randomize the contents
+            filename_to_load = "data/entities/items/pickup/potion_empty.xml"
+        end
+        
+        -- Spawn temporarily at player position
+        local spawned_entity = EntityLoad(filename_to_load, x, y)
+        if not spawned_entity or spawned_entity == 0 then
+            GamePrint("Error: Failed to spawn item!")
+            return false
+        end
+        
+        print("[Survival] take_item: Spawned entity " .. tostring(spawned_entity) .. " into slot " .. tostring(empty_slot))
+        
+        -- If this is a potion with material, restore the material
+        if item_data.material and item_data.material ~= "" then
+            local amount = item_data.material_amount or 1000
+            AddMaterialInventoryMaterial(spawned_entity, item_data.material, amount)
+            print("[Survival] take_item: Added material " .. item_data.material .. " amount=" .. amount)
+        end
+        
+        -- Tell EW's sync system to NOT track this entity
+        ewext.notrack(spawned_entity)
+        
+        -- Add to inventory
+        EntityAddChild(inventory_quick, spawned_entity)
+        
+        -- Set the inventory slot
+        local item_comp = EntityGetFirstComponentIncludingDisabled(spawned_entity, "ItemComponent")
+        if item_comp then
+            ComponentSetValue2(item_comp, "inventory_slot", empty_slot, 0)
+            ComponentSetValue2(item_comp, "has_been_picked_by_player", true)
+        end
+        
+        -- Disable world components, enable inventory components
+        EntitySetComponentsWithTagEnabled(spawned_entity, "enabled_in_world", false)
+        EntitySetComponentsWithTagEnabled(spawned_entity, "enabled_in_hand", false)
+        EntitySetComponentsWithTagEnabled(spawned_entity, "enabled_in_inventory", true)
+        
+        -- Disable SpriteParticleEmitterComponent (potions have spark effects that shouldn't show in inventory)
+        local particle_emitters = EntityGetComponentIncludingDisabled(spawned_entity, "SpriteParticleEmitterComponent") or {}
+        for _, emitter in ipairs(particle_emitters) do
+            EntitySetComponentIsEnabled(spawned_entity, emitter, false)
+        end
+        
+        -- Remove from storage and sync
         table.remove(storage_state.items, slot_index)
-        
-        -- Sync
         rpc.item_withdrawn(slot_index)
         
-        -- Feedback
-        local display_name = item_data.action_id or item_data.item_name or "Item"
-        if display_name:sub(1,1) == "$" then
+        local display_name = item_data.item_name or "Item"
+        if item_data.material and item_data.material ~= "" then
+            local mat_name = GameTextGetTranslatedOrNot("$mat_" .. item_data.material)
+            if mat_name and mat_name ~= "" and mat_name ~= "$mat_" .. item_data.material then
+                display_name = mat_name
+            end
+        elseif display_name:sub(1,1) == "$" then
             display_name = GameTextGetTranslatedOrNot(display_name)
         end
         GamePrint("Withdrew: " .. display_name)
+        return true
+    end
+    
+    -- For spells, add to inventory_full
+    if item_data.item_type == "spell" and item_data.action_id ~= "" then
+        if not inventory_full then
+            GamePrint("Error: No spell inventory found!")
+            return false
+        end
         
+        local spawned_entity = CreateItemActionEntity(item_data.action_id, x, y)
+        if not spawned_entity or spawned_entity == 0 then
+            GamePrint("Error: Failed to spawn spell!")
+            return false
+        end
+        
+        -- Tell EW's sync system to NOT track this entity
+        ewext.notrack(spawned_entity)
+        
+        EntityAddChild(inventory_full, spawned_entity)
+        
+        local item_comp = EntityGetFirstComponentIncludingDisabled(spawned_entity, "ItemComponent")
+        if item_comp then
+            local empty_slot = base_storage.find_empty_spell_slot(player_entity)
+            ComponentSetValue2(item_comp, "inventory_slot", empty_slot.x, empty_slot.y)
+            ComponentSetValue2(item_comp, "has_been_picked_by_player", true)
+        end
+        
+        EntitySetComponentsWithTagEnabled(spawned_entity, "enabled_in_world", false)
+        EntitySetComponentsWithTagEnabled(spawned_entity, "enabled_in_hand", false)
+        EntitySetComponentsWithTagEnabled(spawned_entity, "enabled_in_inventory", true)
+        
+        -- Remove from storage and sync
+        table.remove(storage_state.items, slot_index)
+        rpc.item_withdrawn(slot_index)
+        
+        local display_name = item_data.action_id or "Spell"
+        GamePrint("Withdrew: " .. display_name)
         return true
     end
     
@@ -412,6 +727,47 @@ function base_storage.find_empty_spell_slot(player_entity)
     end
     
     return { x = 0, y = 0 }
+end
+
+function base_storage.find_empty_quick_slot(player_entity)
+    -- inventory_quick has slots 0-7 (4 wands + 4 items typically)
+    -- Wands are usually in slots 0-3, items in slots 4-7
+    -- We'll look for empty slots starting from slot 4 (first item slot)
+    local used_slots = {}
+    
+    local children = EntityGetAllChildren(player_entity) or {}
+    for _, child in ipairs(children) do
+        if EntityGetName(child) == "inventory_quick" then
+            local items = EntityGetAllChildren(child) or {}
+            print("[Survival] find_empty_quick_slot: found " .. #items .. " items in inventory_quick")
+            for _, item in ipairs(items) do
+                local item_comp = EntityGetFirstComponentIncludingDisabled(item, "ItemComponent")
+                if item_comp then
+                    local slot = ComponentGetValue2(item_comp, "inventory_slot")
+                    used_slots[slot] = true
+                    print("[Survival] find_empty_quick_slot: slot " .. tostring(slot) .. " is used")
+                end
+            end
+            break
+        end
+    end
+    
+    -- Try item slots first (4-7), then wand slots (0-3) as fallback
+    for slot = 4, 7 do
+        if not used_slots[slot] then
+            print("[Survival] find_empty_quick_slot: found empty slot " .. slot)
+            return slot
+        end
+    end
+    for slot = 0, 3 do
+        if not used_slots[slot] then
+            print("[Survival] find_empty_quick_slot: found empty slot " .. slot .. " (wand area)")
+            return slot
+        end
+    end
+    
+    print("[Survival] find_empty_quick_slot: NO EMPTY SLOTS!")
+    return nil  -- No empty slots
 end
 
 -- ============================================================================
@@ -488,6 +844,8 @@ function base_storage.render_ui()
     
     -- Render 6x6 grid
     local slot_index = 1
+    local hovered_item = nil
+    
     for row = 0, GRID_ROWS - 1 do
         for col = 0, GRID_COLS - 1 do
             local sx = grid_x + col * (SLOT_SIZE + SLOT_PADDING)
@@ -497,6 +855,7 @@ function base_storage.render_ui()
             
             if slot_index <= #storage_state.items then
                 local item = storage_state.items[slot_index]
+                local current_slot = slot_index  -- Capture for click handler
                 
                 -- Get icon
                 local icon_path = "data/ui_gfx/gun_actions/unidentified.png"
@@ -523,24 +882,15 @@ function base_storage.render_ui()
                 GuiImage(gui, widget_id + 500, icon_x, icon_y, icon_path, 1, 1, 1)
                 
                 if clicked then
-                    base_storage.take_item(slot_index)
+                    -- Close UI first to avoid inventory conflicts
+                    base_storage.close()
+                    base_storage.take_item(current_slot)
                     return
                 end
                 
-                -- Tooltip
+                -- Track hovered item for tooltip
                 if hovered and item then
-                    local display_name = item.action_id or item.item_name or "Item"
-                    if item.action_id and item.action_id ~= "" and spell_lookup[item.action_id] then
-                        local lookup_name = spell_lookup[item.action_id].name
-                        if lookup_name and lookup_name ~= "" then
-                            display_name = GameTextGetTranslatedOrNot(lookup_name)
-                        end
-                    elseif display_name:sub(1,1) == "$" then
-                        display_name = GameTextGetTranslatedOrNot(display_name)
-                    end
-                    
-                    local item_type_str = item.item_type or "item"
-                    GuiTooltip(gui, display_name, "Click to withdraw (" .. item_type_str .. ")")
+                    hovered_item = item
                 end
             else
                 -- Empty slot
@@ -551,16 +901,142 @@ function base_storage.render_ui()
         end
     end
     
+    -- Render tooltip for hovered item (like the game's inventory)
+    if hovered_item then
+        local tooltip_x = panel_x + panel_w + 5
+        local tooltip_y = panel_y
+        
+        -- Helper function for text with shadow (like the game does)
+        local function gui_text_shadow(x, y, text, z)
+            z = z or -101
+            GuiColorSetForNextWidget(gui, 0.8, 0.8, 0.8, 1)
+            GuiZSetForNextWidget(gui, z)
+            GuiText(gui, x, y, text)
+        end
+        
+        -- Helper to render an icon + text line
+        local function render_stat_line(icon_path, label, value, y_offset)
+            y_offset = y_offset or 0
+            if icon_path then
+                GuiZSetForNextWidget(gui, -101)
+                GuiImage(gui, 9000 + math.random(1000), 0, y_offset, icon_path, 1, 1, 1)
+            end
+            gui_text_shadow(icon_path and 12 or 0, y_offset, label)
+            gui_text_shadow(90, y_offset, tostring(value))
+        end
+        
+        GuiBeginAutoBox(gui)
+        GuiLayoutBeginHorizontal(gui, tooltip_x, tooltip_y, true)
+        GuiLayoutBeginVertical(gui, 0, 0)
+        
+        if hovered_item.item_type == "spell" and hovered_item.action_id ~= "" then
+            -- Spell tooltip - basic info
+            local lookup = spell_lookup[hovered_item.action_id]
+            if lookup then
+                -- Spell name (uppercase)
+                local spell_name = GameTextGetTranslatedOrNot(lookup.name or hovered_item.action_id)
+                GuiColorSetForNextWidget(gui, 1, 1, 1, 1)
+                GuiZSetForNextWidget(gui, -101)
+                GuiText(gui, 0, 0, spell_name:upper())
+                
+                -- Description
+                local desc = GameTextGetTranslatedOrNot(lookup.description or "")
+                if desc and desc ~= "" then
+                    GuiZSetForNextWidget(gui, -101)
+                    GuiText(gui, 0, -4, " ")
+                    GuiColorSetForNextWidget(gui, 0.7, 0.7, 0.7, 1)
+                    GuiZSetForNextWidget(gui, -101)
+                    GuiText(gui, 0, 0, desc)
+                end
+                
+                -- Spacer
+                GuiZSetForNextWidget(gui, -101)
+                GuiText(gui, 0, -4, " ")
+                
+                -- Type
+                local type_name = ACTION_TYPE_NAMES[lookup.type] or "$inventory_actiontype_other"
+                type_name = GameTextGetTranslatedOrNot(type_name)
+                gui_text_shadow(0, 0, GameTextGetTranslatedOrNot("$inventory_actiontype") .. ": " .. type_name)
+                
+                -- Mana
+                gui_text_shadow(0, 0, GameTextGetTranslatedOrNot("$inventory_manadrain") .. ": " .. tostring(lookup.mana))
+                
+                -- Uses remaining (if limited)
+                if lookup.max_uses and lookup.max_uses > 0 then
+                    gui_text_shadow(0, 0, GameTextGetTranslatedOrNot("$inventory_usesremaining") .. ": " .. tostring(lookup.max_uses))
+                end
+            else
+                -- Fallback for unknown spell
+                GuiZSetForNextWidget(gui, -101)
+                GuiText(gui, 0, 0, hovered_item.action_id:upper())
+            end
+            
+        elseif hovered_item.material and hovered_item.material ~= "" then
+            -- Potion tooltip
+            local mat_name = GameTextGetTranslatedOrNot("$mat_" .. hovered_item.material)
+            if not mat_name or mat_name == "" or mat_name == "$mat_" .. hovered_item.material then
+                mat_name = hovered_item.material
+            end
+            
+            local display_name = GameTextGet("$item_potion_with_material", mat_name)
+            if not display_name or display_name == "" then
+                display_name = "Flask of " .. mat_name
+            end
+            
+            -- Add fill percentage
+            if hovered_item.material_amount and hovered_item.material_amount > 0 then
+                local fill_percent = math.ceil((hovered_item.material_amount / 1000) * 100)
+                display_name = display_name:upper() .. " (" .. fill_percent .. "%)"
+            else
+                display_name = display_name:upper()
+            end
+            
+            GuiColorSetForNextWidget(gui, 1, 1, 1, 1)
+            GuiZSetForNextWidget(gui, -101)
+            GuiText(gui, 0, 0, display_name)
+            
+            -- Description
+            local desc = GameTextGetTranslatedOrNot("$item_description_potion")
+            if desc and desc ~= "" then
+                GuiZSetForNextWidget(gui, -101)
+                GuiText(gui, 0, -4, " ")
+                GuiColorSetForNextWidget(gui, 0.7, 0.7, 0.7, 1)
+                GuiZSetForNextWidget(gui, -101)
+                GuiText(gui, 0, 0, desc)
+            end
+            
+            -- Material amount
+            GuiZSetForNextWidget(gui, -101)
+            GuiText(gui, 0, -4, " ")
+            gui_text_shadow(0, 0, mat_name .. ": " .. tostring(hovered_item.material_amount or 1000))
+            
+        else
+            -- Generic item tooltip
+            local display_name = hovered_item.item_name or "Item"
+            if display_name:sub(1,1) == "$" then
+                display_name = GameTextGetTranslatedOrNot(display_name)
+            end
+            
+            GuiColorSetForNextWidget(gui, 1, 1, 1, 1)
+            GuiZSetForNextWidget(gui, -101)
+            GuiText(gui, 0, 0, display_name:upper())
+        end
+        
+        -- Footer: Click to withdraw
+        GuiZSetForNextWidget(gui, -101)
+        GuiText(gui, 0, -4, " ")
+        GuiColorSetForNextWidget(gui, 0.6, 0.6, 0.6, 1)
+        GuiZSetForNextWidget(gui, -101)
+        GuiText(gui, 0, 0, "Click to withdraw")
+        
+        GuiLayoutEnd(gui)
+        GuiLayoutEnd(gui)
+        GuiZSetForNextWidget(gui, -100)
+        GuiEndAutoBoxNinePiece(gui)
+    end
+    
     -- Footer
     local footer_y = grid_y + grid_h + 5
-    
-    if #storage_state.items > 0 then
-        GuiZSetForNextWidget(gui, -101)
-        if GuiButton(gui, 3002, panel_x + 10, footer_y, "[ Take All ]") then
-            base_storage.take_all()
-            return
-        end
-    end
     
     -- Help text
     GuiZSetForNextWidget(gui, -101)
