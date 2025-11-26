@@ -378,7 +378,7 @@ function kammi_house.check_proximity_and_prompt()
         -- Player is inside the house
         house_state.player_inside = true
         house_state.show_prompt = true
-        house_state.prompt_text = "[ E ] View Inventory"
+        house_state.prompt_text = "[ E ] Open Base"
         current_action = "inventory"
         return true, "inventory"
     end

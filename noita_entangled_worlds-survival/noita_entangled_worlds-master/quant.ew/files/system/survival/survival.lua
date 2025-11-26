@@ -4,7 +4,7 @@
 -- FEATURES:
 -- 1. Kammi house as indestructible base with physical doorways
 --    - Host spawns with Kammi item, throws to place base
---    - House interior has "View Inventory" zone for base storage
+--    - House interior has "Open Base" zone for storage and upgrades
 --    - Location persists across save/reload via Globals
 -- 2. Dropped backpack death system
 --    - On death: drop wands, spells go into interactable backpack
@@ -20,6 +20,7 @@
 -- - kammi_house.lua: House placement, detection, spawn point
 -- - dropped_backpack.lua: Death backpack creation and UI
 -- - base_storage.lua: House interior inventory system
+-- - base_upgrades.lua: Purchasable upgrades in the base UI
 
 local rpc = net.new_rpc_namespace()
 
@@ -29,6 +30,7 @@ local module = {}
 local kammi_house = nil
 local dropped_backpack = nil
 local base_storage = nil
+local base_upgrades = nil
 
 -- Survival mode state
 local survival_state = {
@@ -68,11 +70,20 @@ function module.on_late_init()
     kammi_house = dofile_once("mods/quant.ew/files/system/survival/kammi_house.lua")
     dropped_backpack = dofile_once("mods/quant.ew/files/system/survival/dropped_backpack.lua")
     base_storage = dofile_once("mods/quant.ew/files/system/survival/base_storage.lua")
+    base_upgrades = dofile_once("mods/quant.ew/files/system/survival/base_upgrades.lua")
     
     -- Pass module references (CrossCall doesn't return values in EW)
     if base_storage and kammi_house then
         base_storage.set_kammi_house(kammi_house)
         kammi_house.set_base_storage(base_storage)
+    end
+    
+    -- Wire up base_upgrades to other modules
+    if base_upgrades then
+        base_upgrades.set_kammi_house(kammi_house)
+    end
+    if base_storage and base_upgrades then
+        base_storage.set_base_upgrades(base_upgrades)
     end
     
     print("[Survival] Survival mode initialized")
