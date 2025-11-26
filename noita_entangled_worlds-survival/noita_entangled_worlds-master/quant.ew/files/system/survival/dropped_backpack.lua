@@ -1086,65 +1086,6 @@ end
 -- PROXIMITY PROMPT SYSTEM
 -- ============================================================================
 
--- Find the distance to the closest vanilla pickable item
-local function get_closest_vanilla_item_distance(player_x, player_y)
-    local closest_dist = 9999
-    local search_radius = 50
-    
-    -- Check physics items (potions, wands, etc)
-    local items = EntityGetInRadiusWithTag(player_x, player_y, search_radius, "item_physics") or {}
-    for _, item in ipairs(items) do
-        -- Skip our own dropped backpacks
-        if not EntityHasTag(item, "survival_dropped_backpack") then
-            local item_comp = EntityGetFirstComponentIncludingDisabled(item, "ItemComponent")
-            if item_comp then
-                local is_pickable = ComponentGetValue2(item_comp, "is_pickable")
-                if is_pickable then
-                    local ix, iy = EntityGetTransform(item)
-                    if ix and iy then
-                        local dist = math.sqrt((player_x - ix)^2 + (player_y - iy)^2)
-                        if dist < closest_dist then
-                            closest_dist = dist
-                        end
-                    end
-                end
-            end
-        end
-    end
-    
-    -- Check wands
-    local wands = EntityGetInRadiusWithTag(player_x, player_y, search_radius, "wand") or {}
-    for _, wand in ipairs(wands) do
-        local physics = EntityGetComponent(wand, "PhysicsBodyComponent")
-        if physics then
-            local wx, wy = EntityGetTransform(wand)
-            if wx and wy then
-                local dist = math.sqrt((player_x - wx)^2 + (player_y - wy)^2)
-                if dist < closest_dist then
-                    closest_dist = dist
-                end
-            end
-        end
-    end
-    
-    -- Check spell cards on ground
-    local spells = EntityGetInRadiusWithTag(player_x, player_y, search_radius, "card_action") or {}
-    for _, spell in ipairs(spells) do
-        local physics = EntityGetComponent(spell, "SimplePhysicsComponent")
-        if physics then
-            local sx, sy = EntityGetTransform(spell)
-            if sx and sy then
-                local dist = math.sqrt((player_x - sx)^2 + (player_y - sy)^2)
-                if dist < closest_dist then
-                    closest_dist = dist
-                end
-            end
-        end
-    end
-    
-    return closest_dist
-end
-
 -- Check if player is near a dropped backpack and update prompt state
 function dropped_backpack.check_proximity()
     show_prompt = false
@@ -1197,6 +1138,20 @@ end
 function dropped_backpack.render_prompt()
     if not show_prompt or not nearby_backpack then
         return
+    end
+    
+    -- Don't show our prompt when vanilla UI is active (pause menu, wand pickup, inventory)
+    if ctx.is_paused or ctx.is_wand_pickup or ctx.is_inventory_open then
+        return
+    end
+    
+    -- Don't show our prompt if there's a vanilla pickable item nearby
+    -- This prevents overlapping E prompts
+    if ctx.my_player and ctx.my_player.entity then
+        local px, py = EntityGetTransform(ctx.my_player.entity)
+        if px and py and inventory_util.is_vanilla_pickup_nearby(px, py) then
+            return
+        end
     end
     
     -- Create GUI if needed

@@ -32,6 +32,9 @@ local rpc = net.new_rpc_namespace()
 dofile_once("data/scripts/status_effects/status_list.lua")
 local status_effects = status_effects
 
+-- Use centralized inventory utilities
+local inventory_util = dofile_once("mods/quant.ew/files/system/survival/inventory_util.lua")
+
 local module = {}
 
 -- Sub-modules (loaded after this file initializes)
@@ -319,8 +322,20 @@ function module.handle_player_death(player_entity)
     clear_all_stains(player_entity)
     print("[Survival] Cleared stain effects on player and children")
     
-    -- 4. COMPLETELY hide player during death countdown (alpha = 0)
-    -- This includes sprites AND the cape (which uses VerletPhysicsComponent)
+    -- 4. Kill the cape entity during death
+    -- The cape is a child entity named "cape" with VerletPhysicsComponent
+    -- It doesn't use SpriteComponent, so setting alpha doesn't work
+    -- Killing it is the cleanest solution - player_sync.lua will recreate it on respawn
+    local children = EntityGetAllChildren(player_entity) or {}
+    for _, child in ipairs(children) do
+        if EntityGetName(child) == "cape" then
+            EntityKill(child)
+            print("[Survival] Killed cape entity during death")
+            break
+        end
+    end
+    
+    -- 5. COMPLETELY hide player during death countdown (alpha = 0)
     local function hide_player_visuals(entity)
         if not entity or not EntityGetIsAlive(entity) then return end
         
@@ -330,13 +345,7 @@ function module.handle_player_death(player_entity)
             ComponentSetValue2(sprite, "alpha", 0.0)
         end
         
-        -- Disable VerletPhysicsComponent (cape cloth physics) - stops the floating cape issue
-        local verlets = EntityGetComponentIncludingDisabled(entity, "VerletPhysicsComponent") or {}
-        for _, verlet in ipairs(verlets) do
-            EntitySetComponentIsEnabled(entity, verlet, false)
-        end
-        
-        -- Recursively process all children
+        -- Recursively process all children (but cape is already killed)
         local children = EntityGetAllChildren(entity) or {}
         for _, child in ipairs(children) do
             hide_player_visuals(child)
@@ -344,7 +353,7 @@ function module.handle_player_death(player_entity)
     end
     
     hide_player_visuals(player_entity)
-    print("[Survival] Hid player visuals completely (alpha=0, cape disabled)")
+    print("[Survival] Hid player visuals completely (alpha=0)")
     
     -- 5. Keep player at death location during countdown
     EntitySetTransform(player_entity, x, y)
@@ -363,7 +372,8 @@ function module.respawn_player()
     
     print("[Survival] Respawning player...")
     
-    -- Helper function to restore visuals (sprites + cape)
+    -- Helper function to restore visuals (sprites)
+    -- Note: Cape was killed on death and will be auto-recreated by player_sync.lua
     local function restore_player_visuals(entity)
         if not entity or not EntityGetIsAlive(entity) then return end
         
@@ -371,12 +381,6 @@ function module.respawn_player()
         local sprites = EntityGetComponentIncludingDisabled(entity, "SpriteComponent") or {}
         for _, sprite in ipairs(sprites) do
             ComponentSetValue2(sprite, "alpha", 1.0)
-        end
-        
-        -- Re-enable VerletPhysicsComponent (cape cloth physics)
-        local verlets = EntityGetComponentIncludingDisabled(entity, "VerletPhysicsComponent") or {}
-        for _, verlet in ipairs(verlets) do
-            EntitySetComponentIsEnabled(entity, verlet, true)
         end
         
         -- Recursively process all children
@@ -432,11 +436,11 @@ function module.respawn_player()
         ComponentSetValue2(char_comp, "mVelocity", 0, 0)
     end
     
-    -- 4. Set health to 50% and give brief spawn protection
+    -- 4. Set health to full and give brief spawn protection
     local damage_model = EntityGetFirstComponentIncludingDisabled(player_entity, "DamageModelComponent")
     if damage_model then
         local max_hp = ComponentGetValue2(damage_model, "max_hp")
-        ComponentSetValue2(damage_model, "hp", max_hp * 0.5)
+        ComponentSetValue2(damage_model, "hp", max_hp)
         ComponentSetValue2(damage_model, "mInvincibilityFrames", 120) -- 2 seconds
         -- Clear any fire/stains
         ComponentSetValue2(damage_model, "mFireProbability", 0)
@@ -491,8 +495,9 @@ function module.respawn_player()
     end
     
     -- 7. Restore player visuals AFTER cosmetics (so alpha is correct)
+    -- Note: Cape was killed on death and will be auto-recreated by player_sync.lua
     restore_player_visuals(player_entity)
-    print("[Survival] Restored player visuals (sprites + cape)")
+    print("[Survival] Restored player visuals (sprites)")
     
     -- 7b. Fix inventory item sprites - disable "enabled_in_hand" on all inventory items
     -- This prevents items from appearing stuck to the player
@@ -869,7 +874,17 @@ function module.on_world_update()
             end
             
             if e_pressed then
-                if check_nearby_interactables() then
+                -- Don't process E key if there's a vanilla pickable item nearby
+                -- This prevents our interaction from stealing the E press from vanilla pickups
+                local should_process = true
+                if ctx.my_player and ctx.my_player.entity then
+                    local px, py = EntityGetTransform(ctx.my_player.entity)
+                    if px and py and inventory_util.is_vanilla_pickup_nearby(px, py) then
+                        should_process = false
+                    end
+                end
+                
+                if should_process and check_nearby_interactables() then
                     last_interact_frame = current_frame
                 end
             end

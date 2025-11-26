@@ -7,6 +7,9 @@
 
 local rpc = net.new_rpc_namespace()
 
+-- Use centralized inventory utilities
+local inventory_util = dofile_once("mods/quant.ew/files/system/survival/inventory_util.lua")
+
 local holy_mountain_upgrades = {}
 
 -- Reference to other modules (set by survival.lua)
@@ -224,6 +227,25 @@ local function render_prompt()
         return
     end
     
+    -- Don't show our prompt when vanilla UI is active (pause menu, wand pickup, inventory)
+    if ctx.is_paused or ctx.is_wand_pickup or ctx.is_inventory_open then
+        return
+    end
+    
+    -- Don't show our prompt if there's a vanilla pickable item nearby
+    -- This prevents overlapping E prompts
+    if ctx.my_player and ctx.my_player.entity then
+        local px, py = EntityGetTransform(ctx.my_player.entity)
+        if px and py and inventory_util.is_vanilla_pickup_nearby(px, py) then
+            return
+        end
+        -- Don't show our prompt if there's a dropped backpack nearby
+        -- Dropped backpacks have higher priority than base inventory
+        if px and py and inventory_util.is_dropped_backpack_nearby(px, py) then
+            return
+        end
+    end
+    
     if not gui then
         gui = GuiCreate()
     end
@@ -263,6 +285,20 @@ function holy_mountain_upgrades.check_interaction()
     
     if not state.show_prompt then
         return false
+    end
+    
+    -- Don't process E key if there's a vanilla pickable item nearby
+    -- This prevents our interaction from stealing the E press from vanilla pickups
+    if ctx.my_player and ctx.my_player.entity then
+        local px, py = EntityGetTransform(ctx.my_player.entity)
+        if px and py and inventory_util.is_vanilla_pickup_nearby(px, py) then
+            return false
+        end
+        -- Don't process E key if there's a dropped backpack nearby
+        -- Dropped backpacks have higher priority than base inventory
+        if px and py and inventory_util.is_dropped_backpack_nearby(px, py) then
+            return false
+        end
     end
     
     local current_frame = GameGetFrameNum()

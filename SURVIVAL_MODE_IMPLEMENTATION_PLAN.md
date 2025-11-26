@@ -38,6 +38,11 @@
 - [x] **Multi-Item Take** - UI stays open after taking items, allowing multiple withdrawals
 - [x] **Empty Backpack Cleanup** - Periodic cleanup removes orphaned empty backpack entities
 - [x] **Centralized Inventory Utility** - New `inventory_util.lua` module for robust inventory management
+- [x] **Polymorph Immunity** - Player cannot be polymorphed during death countdown
+- [x] **Quick Inventory Retention** - Items in quick slots (potions, Kammis) retained through death
+- [x] **Full Health Respawn** - Player respawns with full HP instead of 50%
+- [x] **E Prompt Priority System** - Vanilla pickups > Dropped backpacks > Base inventory
+- [x] **Cape Death Fix** - Cape entity killed on death to prevent floating/stained cape issues
 
 ### 📋 Not Started
 - [ ] **Polish** - Better sprites, sounds, balance
@@ -69,6 +74,12 @@
 - **Noita inventory structure**: All single rows - inventory_quick (8 slots: 4 wands + 4 items), inventory_full (16 spell slots)
 - **Wand detection**: Use `AbilityComponent.use_gun_script == true` to identify wands (not just "wand" tag)
 - **Item count vs slot check**: Must count actual items by type, not just check slot occupancy
+- **Cape entity**: Child entity named "cape" with `VerletPhysicsComponent` - no SpriteComponent, renders via cloth physics
+- **Cape stains**: Stains stored in `VerletPhysicsComponent.colors` array, not `SpriteStainsComponent`
+- **Cape visibility**: Setting sprite alpha doesn't work; must kill cape entity (player_sync.lua auto-recreates)
+- **E prompt priority**: Vanilla items (25px radius) > dropped backpacks > base inventory to avoid overlapping prompts
+- **Polymorph immunity**: Use `effect_protection_polymorph.xml` game effect during death countdown
+- **Quick inventory items**: Disable `ItemComponent` and `AbilityComponent` during death to prevent use/drop
 
 ---
 

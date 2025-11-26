@@ -217,6 +217,90 @@ function inventory_util.get_spell_inventory(player_entity)
 end
 
 -- ============================================================================
+-- VANILLA ITEM DETECTION
+-- ============================================================================
+
+-- Check if there's a vanilla pickable item nearby that would show an E prompt
+-- This is used to suppress our custom prompts when vanilla items are nearby
+-- Returns true if we should suppress our prompt
+-- @param player_x: Player X position
+-- @param player_y: Player Y position
+-- @param search_radius: Optional radius to search (default 25)
+function inventory_util.is_vanilla_pickup_nearby(player_x, player_y, search_radius)
+    search_radius = search_radius or 25
+    
+    -- Helper to check for enabled physics
+    local function has_physics(entity)
+        local phys = EntityGetComponent(entity, "PhysicsBodyComponent")
+        if phys and #phys > 0 then return true end
+        
+        local simple = EntityGetComponent(entity, "SimplePhysicsComponent")
+        if simple and #simple > 0 then return true end
+        
+        return false
+    end
+    
+    -- Check wands on ground
+    local wands = EntityGetInRadiusWithTag(player_x, player_y, search_radius, "wand") or {}
+    for _, wand in ipairs(wands) do
+        if has_physics(wand) then
+            return true
+        end
+    end
+    
+    -- Check spell cards on ground
+    local spells = EntityGetInRadiusWithTag(player_x, player_y, search_radius, "card_action") or {}
+    for _, spell in ipairs(spells) do
+        if has_physics(spell) then
+            return true
+        end
+    end
+    
+    -- Check items (using item_pickup and item_physics tags)
+    -- Standard items usually have item_pickup, but some might only have item_physics
+    local pickups = EntityGetInRadiusWithTag(player_x, player_y, search_radius, "item_pickup") or {}
+    local physics_items = EntityGetInRadiusWithTag(player_x, player_y, search_radius, "item_physics") or {}
+    
+    -- Combine lists (handle duplicates by checking tag in loop)
+    local all_items = {}
+    for _, item in ipairs(pickups) do table.insert(all_items, item) end
+    for _, item in ipairs(physics_items) do table.insert(all_items, item) end
+    
+    for _, item in ipairs(all_items) do
+        -- Skip our own dropped backpacks
+        if EntityHasTag(item, "survival_dropped_backpack") then
+            goto continue
+        end
+        
+        if has_physics(item) then
+            local item_comp = EntityGetFirstComponentIncludingDisabled(item, "ItemComponent")
+            if item_comp then
+                local is_pickable = ComponentGetValue2(item_comp, "is_pickable")
+                if is_pickable then
+                    return true
+                end
+            end
+        end
+        
+        ::continue::
+    end
+    
+    return false
+end
+
+-- Check if there's a dropped backpack nearby
+-- Used to give dropped backpacks priority over base inventory prompts
+-- @param player_x: Player X position
+-- @param player_y: Player Y position
+-- @param search_radius: Optional radius to search (default 25, same as vanilla pickup)
+function inventory_util.is_dropped_backpack_nearby(player_x, player_y, search_radius)
+    search_radius = search_radius or 25
+    
+    local backpacks = EntityGetInRadiusWithTag(player_x, player_y, search_radius, "survival_dropped_backpack") or {}
+    return #backpacks > 0
+end
+
+-- ============================================================================
 -- DEBUG
 -- ============================================================================
 

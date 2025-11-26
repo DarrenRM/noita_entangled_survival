@@ -123,8 +123,8 @@ function kammi_house.give_to_player(player_entity, is_relocation)
                 if is_relocation then
                     GamePrint("Throw the Kammi to relocate your base!")
                 else
-                    GamePrint("You received the Kammi house!")
-                    GamePrint("Throw it to place your base!")
+                GamePrint("You received the Kammi house!")
+                GamePrint("Throw it to place your base!")
                 end
                 return true
             end
@@ -363,70 +363,6 @@ local function get_player_interior_zone(px, py)
 end
 
 -- ============================================================================
--- VANILLA ITEM PRIORITY CHECK
--- ============================================================================
-
--- Find the distance to the closest vanilla pickable item
--- This is used to determine if we should show our prompt or let vanilla handle it
-local function get_closest_vanilla_item_distance(player_x, player_y)
-    local closest_dist = 9999
-    local search_radius = 50  -- Same as vanilla pickup range
-    
-    -- Check physics items (potions, wands, etc)
-    local items = EntityGetInRadiusWithTag(player_x, player_y, search_radius, "item_physics") or {}
-    for _, item in ipairs(items) do
-        -- Check if it's actually pickable
-        local item_comp = EntityGetFirstComponentIncludingDisabled(item, "ItemComponent")
-        if item_comp then
-            local is_pickable = ComponentGetValue2(item_comp, "is_pickable")
-            if is_pickable then
-                local ix, iy = EntityGetTransform(item)
-                if ix and iy then
-                    local dist = math.sqrt((player_x - ix)^2 + (player_y - iy)^2)
-                    if dist < closest_dist then
-                        closest_dist = dist
-                    end
-                end
-            end
-        end
-    end
-    
-    -- Check wands
-    local wands = EntityGetInRadiusWithTag(player_x, player_y, search_radius, "wand") or {}
-    for _, wand in ipairs(wands) do
-        -- Check if in world (has physics)
-        local physics = EntityGetComponent(wand, "PhysicsBodyComponent")
-        if physics then
-            local wx, wy = EntityGetTransform(wand)
-            if wx and wy then
-                local dist = math.sqrt((player_x - wx)^2 + (player_y - wy)^2)
-                if dist < closest_dist then
-                    closest_dist = dist
-                end
-            end
-        end
-    end
-    
-    -- Check spell cards on ground
-    local spells = EntityGetInRadiusWithTag(player_x, player_y, search_radius, "card_action") or {}
-    for _, spell in ipairs(spells) do
-        -- Check if in world (has SimplePhysicsComponent)
-        local physics = EntityGetComponent(spell, "SimplePhysicsComponent")
-        if physics then
-            local sx, sy = EntityGetTransform(spell)
-            if sx and sy then
-                local dist = math.sqrt((player_x - sx)^2 + (player_y - sy)^2)
-                if dist < closest_dist then
-                    closest_dist = dist
-                end
-            end
-        end
-    end
-    
-    return closest_dist
-end
-
--- ============================================================================
 -- INVENTORY ZONE SYSTEM
 -- ============================================================================
 
@@ -495,6 +431,19 @@ function kammi_house.check_interaction()
         return false
     end
     
+    -- Don't process E key if there's a vanilla pickable item nearby
+    -- This prevents our interaction from stealing the E press from vanilla pickups
+    local px, py = EntityGetTransform(ctx.my_player.entity)
+    if px and py and inventory_util.is_vanilla_pickup_nearby(px, py) then
+        return false
+    end
+    
+    -- Don't process E key if there's a dropped backpack nearby
+    -- Dropped backpacks have higher priority than base inventory
+    if px and py and inventory_util.is_dropped_backpack_nearby(px, py) then
+        return false
+    end
+    
     -- Check cooldown to prevent rapid actions
     local current_frame = GameGetFrameNum()
     if current_frame - last_interact_frame < INTERACT_COOLDOWN_FRAMES then
@@ -536,6 +485,25 @@ end
 function kammi_house.render_prompt()
     if not house_state.show_prompt or house_state.prompt_text == "" then
         return
+    end
+    
+    -- Don't show our prompt when vanilla UI is active (pause menu, wand pickup, inventory)
+    if ctx.is_paused or ctx.is_wand_pickup or ctx.is_inventory_open then
+        return
+    end
+    
+    -- Don't show our prompt if there's a vanilla pickable item nearby
+    -- This prevents overlapping E prompts
+    if ctx.my_player and ctx.my_player.entity then
+        local px, py = EntityGetTransform(ctx.my_player.entity)
+        if px and py and inventory_util.is_vanilla_pickup_nearby(px, py) then
+            return
+        end
+        -- Don't show our prompt if there's a dropped backpack nearby
+        -- Dropped backpacks have higher priority than base inventory
+        if px and py and inventory_util.is_dropped_backpack_nearby(px, py) then
+            return
+        end
     end
     
     -- Create GUI if needed

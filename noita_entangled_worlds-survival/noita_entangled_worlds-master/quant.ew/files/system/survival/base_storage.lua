@@ -1184,17 +1184,17 @@ function base_storage.render_ui()
     -- ========================================
     -- TOOLTIPS
     -- ========================================
-    local tooltip_x = panel_x + panel_w + 5
-    local tooltip_y = panel_y
-    
+        local tooltip_x = panel_x + panel_w + 5
+        local tooltip_y = panel_y
+        
     -- Helper function for text with gray color (like the game's tooltips)
-    local function gui_text_shadow(x, y, text, z)
-        z = z or -101
-        GuiColorSetForNextWidget(gui, 0.8, 0.8, 0.8, 1)
-        GuiZSetForNextWidget(gui, z)
-        GuiText(gui, x, y, text)
-    end
-    
+        local function gui_text_shadow(x, y, text, z)
+            z = z or -101
+            GuiColorSetForNextWidget(gui, 0.8, 0.8, 0.8, 1)
+            GuiZSetForNextWidget(gui, z)
+            GuiText(gui, x, y, text)
+        end
+        
     -- Render tooltip for hovered upgrade
     if hovered_upgrade then
         GuiBeginAutoBox(gui)
@@ -1203,7 +1203,7 @@ function base_storage.render_ui()
         
         -- Upgrade name (uppercase)
         GuiColorSetForNextWidget(gui, 1, 1, 1, 1)
-        GuiZSetForNextWidget(gui, -101)
+                GuiZSetForNextWidget(gui, -101)
         GuiText(gui, 0, 0, hovered_upgrade.name:upper())
         
         -- Description
