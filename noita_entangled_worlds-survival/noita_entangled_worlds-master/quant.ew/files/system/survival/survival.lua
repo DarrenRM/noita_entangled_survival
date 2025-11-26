@@ -14,14 +14,12 @@
 --    - Drop items inside house to deposit
 --    - Press E to view/withdraw items
 --    - Starter spells generated on first base placement
--- 4. Placeable storage chests (NOT YET IMPLEMENTED)
 --
 -- ARCHITECTURE:
 -- This module loads sub-modules and coordinates between them:
 -- - kammi_house.lua: House placement, detection, spawn point
 -- - dropped_backpack.lua: Death backpack creation and UI
 -- - base_storage.lua: House interior inventory system
--- - storage_chest.lua: Placeable chests (stub, not implemented)
 
 local rpc = net.new_rpc_namespace()
 
@@ -30,7 +28,6 @@ local module = {}
 -- Sub-modules (loaded after this file initializes)
 local kammi_house = nil
 local dropped_backpack = nil
-local storage_chest = nil
 local base_storage = nil
 
 -- Survival mode state
@@ -39,7 +36,6 @@ local survival_state = {
     house_position = nil,  -- {x, y}
     spawn_point = nil,     -- {x, y} - where players respawn
     dropped_backpacks = {},  -- track active dropped backpacks
-    chests = {},           -- track placed chests
 }
 
 -- Death/respawn state
@@ -71,7 +67,6 @@ function module.on_late_init()
     -- Load sub-modules
     kammi_house = dofile_once("mods/quant.ew/files/system/survival/kammi_house.lua")
     dropped_backpack = dofile_once("mods/quant.ew/files/system/survival/dropped_backpack.lua")
-    storage_chest = dofile_once("mods/quant.ew/files/system/survival/storage_chest.lua")
     base_storage = dofile_once("mods/quant.ew/files/system/survival/base_storage.lua")
     
     -- Pass module references (CrossCall doesn't return values in EW)
@@ -605,11 +600,6 @@ function module.on_world_update()
         dropped_backpack.render_ui()
     end
     
-    -- Render open UI if any
-    if storage_chest then
-        storage_chest.render_ui()
-    end
-    
     -- Base storage: check for deposits and render UI
     if base_storage then
         -- Only check for deposits if house is placed and player is inside
@@ -631,22 +621,12 @@ function check_nearby_interactables()
     local x, y = EntityGetTransform(ctx.my_player.entity)
     local interact_radius = 40
     
-    -- Check for dropped backpacks first (higher priority)
+    -- Check for dropped backpacks
     local backpacks = EntityGetInRadiusWithTag(x, y, interact_radius, "survival_dropped_backpack")
     if backpacks and #backpacks > 0 then
         print("[Survival] Found dropped backpack nearby, opening...")
         if dropped_backpack then
             dropped_backpack.open(backpacks[1])
-            return true
-        end
-    end
-    
-    -- Check for storage chests
-    local chests = EntityGetInRadiusWithTag(x, y, interact_radius, "survival_chest")
-    if chests and #chests > 0 then
-        print("[Survival] Found storage chest nearby, opening...")
-        if storage_chest then
-            storage_chest.open(chests[1])
             return true
         end
     end
@@ -705,24 +685,10 @@ util.add_cross_call("survival_is_active", function()
     return ctx.proxy_opt.survival_mode == true
 end)
 
--- Open dropped backpack (from interaction script)
+-- Open dropped backpack (called via proximity detection, kept for potential future use)
 util.add_cross_call("survival_open_dropped_backpack", function(entity_id)
     if dropped_backpack then
         dropped_backpack.open(entity_id)
-    end
-end)
-
--- Open storage chest (from interaction script)
-util.add_cross_call("survival_open_chest", function(entity_id)
-    if storage_chest then
-        storage_chest.open(entity_id)
-    end
-end)
-
--- Place storage chest (from throw script)
-util.add_cross_call("survival_place_chest", function(x, y)
-    if storage_chest then
-        storage_chest.place_chest(x, y)
     end
 end)
 

@@ -25,8 +25,8 @@
 - [x] **Potion Handling** - Material type and amount preserved in storage
 
 ### 📋 Not Started
-- [ ] **Storage Chest Item** - Placeable chest that works like base storage
 - [ ] **Polish** - Better sprites, sounds, balance
+- [ ] **Placeable Storage Chests** - Optional future feature (code removed for now)
 
 ### Key Discoveries
 - **Kammi = safe_haven**: The Kammi item is `data/entities/items/pickup/safe_haven.xml` in game files
