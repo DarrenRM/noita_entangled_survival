@@ -7,6 +7,13 @@ local rpc = net.new_rpc_namespace()
 
 local base_storage = {}
 
+-- Reference to kammi_house module (set by survival.lua)
+local kammi_house = nil
+
+function base_storage.set_kammi_house(kh)
+    kammi_house = kh
+end
+
 -- Build spell lookup table (same approach as EZWand.lua)
 local spell_lookup = {}
 local function init_spell_lookup()
@@ -60,9 +67,17 @@ function base_storage.check_for_deposits()
     end
     last_deposit_check = current_frame
     
-    -- Get house position and zones from kammi_house
-    local house_pos = CrossCall("survival_get_house_position")
-    local zones = CrossCall("survival_get_house_zones")
+    -- Get house position and zones from kammi_house (using direct reference)
+    if not kammi_house then
+        if DEBUG_DEPOSITS and current_frame - last_debug_frame > 120 then
+            last_debug_frame = current_frame
+            print("[Survival] DEBUG: kammi_house module not set!")
+        end
+        return
+    end
+    
+    local house_pos = kammi_house.get_position()
+    local zones = kammi_house.get_zones()
     
     -- Debug logging (only every 2 seconds to avoid spam)
     if DEBUG_DEPOSITS and current_frame - last_debug_frame > 120 then

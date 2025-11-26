@@ -55,6 +55,12 @@ function module.on_late_init()
     storage_chest = dofile_once("mods/quant.ew/files/system/survival/storage_chest.lua")
     base_storage = dofile_once("mods/quant.ew/files/system/survival/base_storage.lua")
     
+    -- Pass module references (CrossCall doesn't return values in EW)
+    if base_storage and kammi_house then
+        base_storage.set_kammi_house(kammi_house)
+        kammi_house.set_base_storage(base_storage)
+    end
+    
     print("[Survival] Survival mode initialized")
 end
 

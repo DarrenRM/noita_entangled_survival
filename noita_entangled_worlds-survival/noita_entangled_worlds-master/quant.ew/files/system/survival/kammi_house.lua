@@ -7,6 +7,13 @@ local rpc = net.new_rpc_namespace()
 
 local kammi_house = {}
 
+-- Reference to base_storage module (set by survival.lua)
+local base_storage_ref = nil
+
+function kammi_house.set_base_storage(bs)
+    base_storage_ref = bs
+end
+
 -- GUI for interaction prompts
 local gui = nil
 
@@ -495,8 +502,10 @@ function kammi_house.check_interaction()
         return true
     elseif current_action == "inventory" then
         print("[Survival] Opening base inventory...")
-        -- Trigger base storage UI via cross-call
-        CrossCall("survival_open_base_storage")
+        -- Open base storage UI directly (CrossCall doesn't return values in EW)
+        if base_storage_ref then
+            base_storage_ref.open()
+        end
         last_teleport_frame = current_frame
         return true
     end
