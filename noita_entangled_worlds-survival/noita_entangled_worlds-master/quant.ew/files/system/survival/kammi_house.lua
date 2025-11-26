@@ -70,9 +70,6 @@ local INTERACT_COOLDOWN_FRAMES = 60  -- 1 second at 60fps
 function kammi_house.give_to_player(player_entity, is_relocation)
     local x, y = EntityGetTransform(player_entity)
     
-    -- Use centralized inventory utility for robust checking
-    inventory_util.debug_print(player_entity)
-    
     -- Check if player can receive an item
     if not inventory_util.can_receive_item(player_entity) then
         GamePrint("Inventory full! Cannot receive Kammi.")
@@ -88,7 +85,7 @@ function kammi_house.give_to_player(player_entity, is_relocation)
         return false
     end
     
-    print("[Survival] give_to_player: will use slot " .. empty_slot)
+    -- Verbose logging removed
     
     -- Load our INDESTRUCTIBLE Kammi item for Survival Mode
     -- This version spawns a house made of survival_wood_indestructible material
@@ -508,11 +505,11 @@ function kammi_house.check_interaction()
         return false
     end
     
-    print("[Survival] E key pressed! current_action: " .. tostring(current_action))
+    -- Verbose logging removed
     
     -- Handle inventory action
     if current_action == "inventory" then
-        print("[Survival] Opening base inventory...")
+        -- Verbose logging removed
         -- Open base storage UI directly (CrossCall doesn't return values in EW)
         if base_storage_ref then
             base_storage_ref.open()

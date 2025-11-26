@@ -127,19 +127,16 @@ function inventory_util.find_empty_item_slot(player_entity)
     
     -- Check if we already have max items
     if inv.items >= inventory_util.MAX_ITEMS then
-        print("[Survival] inventory_util: Item slots full (" .. inv.items .. "/" .. inventory_util.MAX_ITEMS .. ")")
         return nil
     end
     
     -- Find first empty item slot
     for _, slot in ipairs(inventory_util.ITEM_SLOTS) do
         if not inv.all_slots[slot] then
-            print("[Survival] inventory_util: Found empty item slot " .. slot)
             return slot
         end
     end
     
-    print("[Survival] inventory_util: No empty item slot found (all 4-7 occupied)")
     return nil
 end
 
@@ -150,19 +147,16 @@ function inventory_util.find_empty_wand_slot(player_entity)
     
     -- Check if we already have max wands
     if inv.wands >= inventory_util.MAX_WANDS then
-        print("[Survival] inventory_util: Wand slots full (" .. inv.wands .. "/" .. inventory_util.MAX_WANDS .. ")")
         return nil
     end
     
     -- Find first empty wand slot
     for _, slot in ipairs(inventory_util.WAND_SLOTS) do
         if not inv.all_slots[slot] then
-            print("[Survival] inventory_util: Found empty wand slot " .. slot)
             return slot
         end
     end
     
-    print("[Survival] inventory_util: No empty wand slot found (all 0-3 occupied)")
     return nil
 end
 
@@ -173,19 +167,16 @@ function inventory_util.find_empty_spell_slot(player_entity)
     
     -- Check if we already have max spells
     if inv.count >= inventory_util.MAX_SPELLS then
-        print("[Survival] inventory_util: Spell inventory full (" .. inv.count .. "/" .. inventory_util.MAX_SPELLS .. ")")
         return nil
     end
     
     -- Find first empty spell slot (single row, slots 0-15)
     for slot = 0, inventory_util.MAX_SPELLS - 1 do
         if not inv.slots[slot] then
-            print("[Survival] inventory_util: Found empty spell slot " .. slot)
             return { x = slot, y = 0 }
         end
     end
     
-    print("[Survival] inventory_util: No empty spell slot found")
     return nil
 end
 

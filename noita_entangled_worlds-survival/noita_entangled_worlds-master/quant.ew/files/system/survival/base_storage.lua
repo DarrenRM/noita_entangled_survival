@@ -76,7 +76,7 @@ local function save_storage_to_globals()
     local data_str = serialize_storage_for_persistence()
     GlobalsSetValue("survival_base_storage", data_str)
     GlobalsSetValue("survival_base_storage_count", tostring(#storage_state.items))
-    print("[Survival] Saved " .. #storage_state.items .. " items to persistence")
+    -- Verbose logging removed
 end
 
 -- Load storage from Globals
@@ -606,7 +606,7 @@ function base_storage.try_deposit_item(entity_id, house_pos, zones, item_type)
     local display_name = get_friendly_name(item_data)
     GamePrint("Deposited: " .. display_name)
     
-    print("[Survival] Deposited " .. item_type .. ": " .. (item_data.action_id or item_data.filename or "unknown"))
+    print("[Survival] Deposited: " .. display_name)
     
     -- Sync to other players (include display name for their message)
     rpc.item_deposited(item_data, display_name)
@@ -751,7 +751,7 @@ function base_storage.serialize_item(entity_id, item_type)
         return nil
     end
     
-    print("[Survival] serialize_item: type=" .. item_type .. " filename=" .. item_data.filename .. " action_id=" .. item_data.action_id .. " material=" .. tostring(item_data.material))
+    -- Debug logging removed for cleaner output
     
     return item_data
 end
@@ -787,7 +787,7 @@ function base_storage.take_item(slot_index)
         end
     end
     
-    print("[Survival] take_item: type=" .. tostring(item_data.item_type) .. " inv_quick=" .. tostring(inventory_quick) .. " inv_full=" .. tostring(inventory_full))
+    -- Verbose logging removed
     
     -- For items (potions, wands, etc), add directly to inventory_quick
     if item_data.item_type == "item" or item_data.item_type == "wand" then
@@ -803,7 +803,7 @@ function base_storage.take_item(slot_index)
             return false
         end
         
-        print("[Survival] take_item: Loading filename: " .. tostring(item_data.filename) .. " material: " .. tostring(item_data.material))
+        -- Verbose logging removed
         
         -- For potions, use potion_empty.xml as base and fill with the correct material
         local filename_to_load = item_data.filename
@@ -826,13 +826,13 @@ function base_storage.take_item(slot_index)
             return false
         end
         
-        print("[Survival] take_item: Spawned entity " .. tostring(spawned_entity) .. " into slot " .. tostring(empty_slot))
+        -- Verbose logging removed
         
         -- If this is a potion with material, restore the material
         if item_data.material and item_data.material ~= "" then
             local amount = item_data.material_amount or 1000
             AddMaterialInventoryMaterial(spawned_entity, item_data.material, amount)
-            print("[Survival] take_item: Added material " .. item_data.material .. " amount=" .. amount)
+            -- Verbose logging removed
         end
         
         -- Tell EW's sync system to NOT track this entity
@@ -857,6 +857,19 @@ function base_storage.take_item(slot_index)
         local particle_emitters = EntityGetComponentIncludingDisabled(spawned_entity, "SpriteParticleEmitterComponent") or {}
         for _, emitter in ipairs(particle_emitters) do
             EntitySetComponentIsEnabled(spawned_entity, emitter, false)
+        end
+        
+        -- Special handling for Kammi items - they need to be tracked for base relocation
+        if filename_to_load and string.find(filename_to_load, "safe_haven") then
+            -- Tag it as a survival Kammi for relocation
+            EntityAddTag(spawned_entity, "survival_kammi")
+            EntityAddTag(spawned_entity, "survival_kammi_relocation")
+            
+            -- Tell kammi_house to track this entity
+            if kammi_house and kammi_house.track_kammi then
+                kammi_house.track_kammi(spawned_entity, true)  -- true = is relocation
+                print("[Survival] Withdrawn Kammi tracked for relocation: " .. tostring(spawned_entity))
+            end
         end
         
         -- Get display name before removing
@@ -966,7 +979,7 @@ function base_storage.open()
         return
     end
     
-    print("[Survival] Opening base storage UI")
+    -- Verbose logging removed
     ui_open = true
     
     if not gui then
@@ -975,7 +988,7 @@ function base_storage.open()
 end
 
 function base_storage.close()
-    print("[Survival] Closing base storage UI")
+    -- Verbose logging removed
     ui_open = false
 end
 
