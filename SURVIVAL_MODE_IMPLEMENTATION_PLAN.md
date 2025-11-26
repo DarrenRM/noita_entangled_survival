@@ -37,6 +37,7 @@
 - [x] **Side-by-Side UI** - Base storage and dropped backpack UIs position side-by-side when both open
 - [x] **Multi-Item Take** - UI stays open after taking items, allowing multiple withdrawals
 - [x] **Empty Backpack Cleanup** - Periodic cleanup removes orphaned empty backpack entities
+- [x] **Centralized Inventory Utility** - New `inventory_util.lua` module for robust inventory management
 
 ### 📋 Not Started
 - [ ] **Polish** - Better sprites, sounds, balance
@@ -65,6 +66,9 @@
 - **VerletPhysicsComponent**: Used by cape, must disable to hide cape during death
 - **ui_report_damage**: DamageModelComponent field to suppress damage number display
 - **Side-by-side UI**: Check if other UI is open and offset panel_x accordingly
+- **Noita inventory structure**: All single rows - inventory_quick (8 slots: 4 wands + 4 items), inventory_full (16 spell slots)
+- **Wand detection**: Use `AbilityComponent.use_gun_script == true` to identify wands (not just "wand" tag)
+- **Item count vs slot check**: Must count actual items by type, not just check slot occupancy
 
 ---
 
@@ -169,6 +173,7 @@ noita_entangled_worlds-master/
 | `base_storage.lua` | Base inventory | `check_for_deposits`, `take_item`, `generate_starter_spells`, persistence |
 | `base_upgrades.lua` | Base upgrades | `purchase`, `execute_upgrade`, `render_upgrades_grid` |
 | `holy_mountain_upgrades.lua` | HM shop | `scan_and_spawn_upgrade_statues`, `check_interaction`, `render_upgrade_ui` |
+| `inventory_util.lua` | Inventory utilities | `count_quick_inventory`, `find_empty_item_slot`, `find_empty_spell_slot`, `can_receive_item` |
 
 ### Settings Flow
 

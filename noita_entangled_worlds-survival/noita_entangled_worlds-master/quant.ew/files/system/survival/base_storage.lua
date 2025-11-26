@@ -7,6 +7,9 @@
 
 local rpc = net.new_rpc_namespace()
 
+-- Use centralized inventory utilities
+local inventory_util = dofile_once("mods/quant.ew/files/system/survival/inventory_util.lua")
+
 local base_storage = {}
 
 -- Reference to other modules (set by survival.lua)
@@ -945,76 +948,13 @@ function base_storage.take_all()
     end
 end
 
+-- These functions now delegate to the centralized inventory_util module
 function base_storage.find_empty_spell_slot(player_entity)
-    local used_slots = {}
-    
-    local children = EntityGetAllChildren(player_entity) or {}
-    for _, child in ipairs(children) do
-        if EntityGetName(child) == "inventory_full" then
-            local items = EntityGetAllChildren(child) or {}
-            for _, item in ipairs(items) do
-                local item_comp = EntityGetFirstComponentIncludingDisabled(item, "ItemComponent")
-                if item_comp then
-                    local sx, sy = ComponentGetValue2(item_comp, "inventory_slot")
-                    used_slots[sy * 16 + sx] = true
-                end
-            end
-            break
-        end
-    end
-    
-    -- Spell inventory is 16 columns x 4 rows = 64 slots
-    for y = 0, 3 do
-        for x = 0, 15 do
-            if not used_slots[y * 16 + x] then
-                return { x = x, y = y }
-            end
-        end
-    end
-    
-    -- No empty slot found - inventory is full!
-    return nil
+    return inventory_util.find_empty_spell_slot(player_entity)
 end
 
 function base_storage.find_empty_quick_slot(player_entity)
-    -- inventory_quick has slots 0-7 (4 wands + 4 items typically)
-    -- Wands are usually in slots 0-3, items in slots 4-7
-    -- We'll look for empty slots starting from slot 4 (first item slot)
-    local used_slots = {}
-    
-    local children = EntityGetAllChildren(player_entity) or {}
-    for _, child in ipairs(children) do
-        if EntityGetName(child) == "inventory_quick" then
-            local items = EntityGetAllChildren(child) or {}
-            print("[Survival] find_empty_quick_slot: found " .. #items .. " items in inventory_quick")
-            for _, item in ipairs(items) do
-                local item_comp = EntityGetFirstComponentIncludingDisabled(item, "ItemComponent")
-                if item_comp then
-                    local slot = ComponentGetValue2(item_comp, "inventory_slot")
-                    used_slots[slot] = true
-                    print("[Survival] find_empty_quick_slot: slot " .. tostring(slot) .. " is used")
-                end
-            end
-            break
-        end
-    end
-    
-    -- Try item slots first (4-7), then wand slots (0-3) as fallback
-    for slot = 4, 7 do
-        if not used_slots[slot] then
-            print("[Survival] find_empty_quick_slot: found empty slot " .. slot)
-            return slot
-        end
-    end
-    for slot = 0, 3 do
-        if not used_slots[slot] then
-            print("[Survival] find_empty_quick_slot: found empty slot " .. slot .. " (wand area)")
-            return slot
-        end
-    end
-    
-    print("[Survival] find_empty_quick_slot: NO EMPTY SLOTS!")
-    return nil  -- No empty slots
+    return inventory_util.find_empty_item_slot(player_entity)
 end
 
 -- ============================================================================

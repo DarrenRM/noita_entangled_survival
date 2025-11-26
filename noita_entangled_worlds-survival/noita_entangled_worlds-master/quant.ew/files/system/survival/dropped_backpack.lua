@@ -12,6 +12,9 @@
 
 local rpc = net.new_rpc_namespace()
 
+-- Use centralized inventory utilities
+local inventory_util = dofile_once("mods/quant.ew/files/system/survival/inventory_util.lua")
+
 local dropped_backpack = {}
 
 -- Reference to base_storage module for side-by-side UI
@@ -665,36 +668,9 @@ function dropped_backpack.take_all()
     end
 end
 
+-- Use centralized inventory utility
 function find_empty_spell_slot(player_entity)
-    -- Find an empty slot in the spell inventory
-    local used_slots = {}
-    
-    local children = EntityGetAllChildren(player_entity) or {}
-    for _, child in ipairs(children) do
-        if EntityGetName(child) == "inventory_full" then
-            local items = EntityGetAllChildren(child) or {}
-            for _, item in ipairs(items) do
-                local item_comp = EntityGetFirstComponentIncludingDisabled(item, "ItemComponent")
-                if item_comp then
-                    local sx, sy = ComponentGetValue2(item_comp, "inventory_slot")
-                    used_slots[sy * 16 + sx] = true
-                end
-            end
-            break
-        end
-    end
-    
-    -- Find first empty slot (spell inventory is 16x4 = 64 slots)
-    for y = 0, 3 do
-        for x = 0, 15 do
-            if not used_slots[y * 16 + x] then
-                return { x = x, y = y }
-            end
-        end
-    end
-    
-    -- No empty slot found - inventory is full!
-    return nil
+    return inventory_util.find_empty_spell_slot(player_entity)
 end
 
 function update_backpack_storage()

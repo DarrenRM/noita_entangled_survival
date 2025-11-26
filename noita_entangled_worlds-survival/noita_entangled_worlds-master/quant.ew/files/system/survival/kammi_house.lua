@@ -5,6 +5,9 @@
 
 local rpc = net.new_rpc_namespace()
 
+-- Use centralized inventory utilities
+local inventory_util = dofile_once("mods/quant.ew/files/system/survival/inventory_util.lua")
+
 local kammi_house = {}
 
 -- Reference to base_storage module (set by survival.lua)
@@ -61,51 +64,31 @@ local INTERACT_COOLDOWN_FRAMES = 60  -- 1 second at 60fps
 -- GIVE KAMMI TO PLAYER
 -- ============================================================================
 
--- Find an empty ITEM slot in the quick inventory (slots 4-7 only)
--- Kammi is an item, not a wand, so it should only go in item slots
--- Returns slot number or nil if item slots are full
-local function find_empty_item_slot(player_entity)
-    local used_slots = {}
-    
-    local children = EntityGetAllChildren(player_entity) or {}
-    for _, child in ipairs(children) do
-        if EntityGetName(child) == "inventory_quick" then
-            local items = EntityGetAllChildren(child) or {}
-            for _, item in ipairs(items) do
-                local item_comp = EntityGetFirstComponentIncludingDisabled(item, "ItemComponent")
-                if item_comp then
-                    local slot_x, slot_y = ComponentGetValue2(item_comp, "inventory_slot")
-                    used_slots[slot_x] = true
-                end
-            end
-            break
-        end
-    end
-    
-    -- Quick inventory: slots 0-3 are for WANDS, slots 4-7 are for ITEMS
-    -- Kammi is an item, so ONLY check item slots (4-7)
-    for slot = 4, 7 do
-        if not used_slots[slot] then
-            return slot
-        end
-    end
-    
-    return nil  -- No empty item slot
-end
-
 -- Give a Kammi item to the player
 -- is_relocation: if true, this Kammi is for relocating an existing base
 -- Returns true if successful, false if inventory is full or error
 function kammi_house.give_to_player(player_entity, is_relocation)
     local x, y = EntityGetTransform(player_entity)
     
-    -- Check for empty ITEM slot FIRST (Kammi goes in item slots 4-7, not wand slots 0-3)
-    local empty_slot = find_empty_item_slot(player_entity)
-    if not empty_slot then
+    -- Use centralized inventory utility for robust checking
+    inventory_util.debug_print(player_entity)
+    
+    -- Check if player can receive an item
+    if not inventory_util.can_receive_item(player_entity) then
         GamePrint("Inventory full! Cannot receive Kammi.")
-        print("[Survival] Cannot give Kammi - inventory full")
+        print("[Survival] Cannot give Kammi - item slots full")
         return false
     end
+    
+    -- Find an empty item slot
+    local empty_slot = inventory_util.find_empty_item_slot(player_entity)
+    if not empty_slot then
+        GamePrint("Inventory full! Cannot receive Kammi.")
+        print("[Survival] Cannot give Kammi - no empty item slot found")
+        return false
+    end
+    
+    print("[Survival] give_to_player: will use slot " .. empty_slot)
     
     -- Load our INDESTRUCTIBLE Kammi item for Survival Mode
     -- This version spawns a house made of survival_wood_indestructible material
