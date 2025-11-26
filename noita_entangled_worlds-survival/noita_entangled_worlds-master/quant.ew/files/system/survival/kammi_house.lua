@@ -25,12 +25,42 @@ local house_state = {
 -- Configuration
 local INTERACT_RADIUS = 80  -- Increased for better coverage of house area
 local INTERIOR_OFFSET_X = 0
-local INTERIOR_OFFSET_Y = -10  -- Inside the house (slightly above ground, not too high)
-local EXTERIOR_OFFSET_X = 60   -- Outside the house entrance
-local EXTERIOR_OFFSET_Y = 0
+local INTERIOR_OFFSET_Y = -20  -- Inside the house (much higher to avoid floor)
+local EXTERIOR_OFFSET_X = 80   -- Outside the house entrance (further right)
+local EXTERIOR_OFFSET_Y = -30  -- Higher to avoid spawning in rock
+
+-- Zone definitions for interior areas (relative to house center)
+-- Based on the Kammi house structure:
+-- - Center area (red zone): Exit Base prompt
+-- - Left wing (blue zone): Inventory access
+-- - Right wing (blue zone): Inventory access
+local ZONES = {
+    -- Exit zone (center of house interior)
+    exit = {
+        x_min = -25,
+        x_max = 25,
+        y_min = -50,
+        y_max = 10,
+    },
+    -- Left inventory zone (left wing)
+    inventory_left = {
+        x_min = -70,
+        x_max = -25,
+        y_min = -50,
+        y_max = 10,
+    },
+    -- Right inventory zone (right wing)
+    inventory_right = {
+        x_min = 25,
+        x_max = 70,
+        y_min = -50,
+        y_max = 10,
+    },
+}
 
 -- Track current interaction state (so we don't recalculate in check_interaction)
 local current_action = nil
+local current_zone = nil  -- "exit", "inventory_left", "inventory_right", or nil
 
 -- Cooldown to prevent rapid teleporting
 local last_teleport_frame = 0
@@ -43,9 +73,9 @@ local TELEPORT_COOLDOWN_FRAMES = 90  -- 1.5 seconds at 60fps
 function kammi_house.give_to_player(player_entity)
     local x, y = EntityGetTransform(player_entity)
     
-    -- Load the actual Kammi item from the game (called "safe_haven" in game files)
-    -- The game's Kammi is at: data/entities/items/pickup/safe_haven.xml
-    local kammi = EntityLoad("data/entities/items/pickup/safe_haven.xml", x, y)
+    -- Load our INDESTRUCTIBLE Kammi item for Survival Mode
+    -- This version spawns a house made of survival_wood_indestructible material
+    local kammi = EntityLoad("mods/quant.ew/files/system/survival/entities/safe_haven_indestructible.xml", x, y)
     
     if kammi and kammi ~= 0 then
         -- Tag it so we can track when it's used
@@ -181,6 +211,37 @@ function kammi_house.register_house(x, y, entity)
 end
 
 -- ============================================================================
+-- ZONE DETECTION HELPERS
+-- ============================================================================
+
+-- Check if a point is within a zone (relative coordinates)
+local function point_in_zone(rel_x, rel_y, zone)
+    return rel_x >= zone.x_min and rel_x <= zone.x_max and
+           rel_y >= zone.y_min and rel_y <= zone.y_max
+end
+
+-- Get which interior zone the player is in (if any)
+-- Returns: zone_name ("exit", "inventory_left", "inventory_right") or nil
+local function get_player_interior_zone(px, py)
+    if not house_state.position then return nil end
+    
+    -- Calculate position relative to house center
+    local rel_x = px - house_state.position.x
+    local rel_y = py - house_state.position.y
+    
+    -- Check each zone
+    if point_in_zone(rel_x, rel_y, ZONES.exit) then
+        return "exit"
+    elseif point_in_zone(rel_x, rel_y, ZONES.inventory_left) then
+        return "inventory_left"
+    elseif point_in_zone(rel_x, rel_y, ZONES.inventory_right) then
+        return "inventory_right"
+    end
+    
+    return nil
+end
+
+-- ============================================================================
 -- ENTER/EXIT SYSTEM
 -- ============================================================================
 
@@ -188,6 +249,7 @@ function kammi_house.check_proximity_and_prompt()
     house_state.show_prompt = false
     house_state.prompt_text = ""
     current_action = nil
+    current_zone = nil
     
     if not house_state.placed or not house_state.position then
         return false, nil
@@ -199,27 +261,42 @@ function kammi_house.check_proximity_and_prompt()
     
     local px, py = EntityGetTransform(ctx.my_player.entity)
     
-    if house_state.player_inside then
-        -- Player is inside, check if near exit point (anywhere inside counts)
-        local dist_to_interior = math.sqrt(
-            (px - house_state.interior_pos.x)^2 + 
-            (py - house_state.interior_pos.y)^2
-        )
+    -- Calculate distances to interior (inside) and exterior (outside) positions
+    local dist_to_interior = math.sqrt(
+        (px - house_state.interior_pos.x)^2 + 
+        (py - house_state.interior_pos.y)^2
+    )
+    
+    local dist_to_exterior = math.sqrt(
+        (px - house_state.exterior_pos.x)^2 + 
+        (py - house_state.exterior_pos.y)^2
+    )
+    
+    -- Determine if player is inside or outside based on which teleport point they're closer to
+    local is_inside = dist_to_interior < dist_to_exterior
+    
+    -- Update the player_inside state based on actual position
+    house_state.player_inside = is_inside
+    
+    if is_inside then
+        -- Player is inside - check which zone they're in
+        local zone = get_player_interior_zone(px, py)
+        current_zone = zone
         
-        if dist_to_interior < INTERACT_RADIUS then
+        if zone == "exit" then
             house_state.show_prompt = true
             house_state.prompt_text = "[ E ] Exit Base"
             current_action = "exit"
             return true, "exit"
+        elseif zone == "inventory_left" or zone == "inventory_right" then
+            house_state.show_prompt = true
+            house_state.prompt_text = "[ E ] View Inventory"
+            current_action = "inventory"
+            return true, "inventory"
         end
     else
-        -- Player is outside, check if near house center
-        local dist_to_house = math.sqrt(
-            (px - house_state.position.x)^2 + 
-            (py - house_state.position.y)^2
-        )
-        
-        if dist_to_house < INTERACT_RADIUS then
+        -- Player is outside, offer enter option if near exterior point
+        if dist_to_exterior < INTERACT_RADIUS then
             house_state.show_prompt = true
             house_state.prompt_text = "[ E ] Enter Base"
             current_action = "enter"
@@ -230,7 +307,7 @@ function kammi_house.check_proximity_and_prompt()
     return false, nil
 end
 
--- Returns true if E key was pressed AND we handled it (teleport)
+-- Returns true if E key was pressed AND we handled it (teleport or inventory)
 function kammi_house.check_interaction()
     if not house_state.placed or not house_state.position then
         return false
@@ -245,7 +322,7 @@ function kammi_house.check_interaction()
         return false
     end
     
-    -- Check cooldown to prevent rapid teleporting
+    -- Check cooldown to prevent rapid actions
     local current_frame = GameGetFrameNum()
     if current_frame - last_teleport_frame < TELEPORT_COOLDOWN_FRAMES then
         return false
@@ -278,6 +355,12 @@ function kammi_house.check_interaction()
     elseif current_action == "exit" then
         print("[Survival] Exiting house...")
         kammi_house.exit_house()
+        last_teleport_frame = current_frame
+        return true
+    elseif current_action == "inventory" then
+        print("[Survival] Opening base inventory...")
+        -- Trigger base storage UI via cross-call
+        CrossCall("survival_open_base_storage")
         last_teleport_frame = current_frame
         return true
     end
@@ -392,8 +475,25 @@ function kammi_house.is_placed()
     return house_state.placed
 end
 
+function kammi_house.get_position()
+    return house_state.position
+end
+
+function kammi_house.get_zones()
+    return ZONES
+end
+
 function kammi_house.is_player_inside()
     return house_state.player_inside
+end
+
+function kammi_house.get_current_zone()
+    return current_zone
+end
+
+function kammi_house.set_player_inside(inside)
+    house_state.player_inside = inside
+    print("[Survival] Player inside state set to: " .. tostring(inside))
 end
 
 -- ============================================================================
@@ -464,5 +564,7 @@ end
 
 util.add_cross_call("survival_get_spawn_point", kammi_house.get_spawn_point)
 util.add_cross_call("survival_is_house_placed", kammi_house.is_placed)
+util.add_cross_call("survival_get_house_position", kammi_house.get_position)
+util.add_cross_call("survival_get_house_zones", kammi_house.get_zones)
 
 return kammi_house

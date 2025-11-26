@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Survival Mode Custom Materials -->
+<!-- These materials are used for the indestructible Kammi house -->
+<Materials>
+
+  <!-- Indestructible Wood - looks like wood but extremely tough and fireproof -->
+  <!-- Based on wood_static but with rock_hard-level HP and no burning -->
+  <CellDataChild
+    _parent="wood_static"
+    _inherit_reactions="0"
+    name="survival_wood_indestructible"
+    ui_name="Reinforced Wood"
+    tags="[static],[solid],[earth]"
+    burnable="0"
+    fire_hp="99999999"
+    hp="500000"
+    durability="100"
+    wang_color="ffAA5500"
+    solid_friction="0.9"
+    platform_type="1"
+    on_fire="0"
+    requires_oxygen="0"
+    temperature_of_fire="0"
+    autoignition_temperature="9999"
+    show_in_creative_mode="0"
+  >
+    <Graphics
+      texture_file="data/materials_gfx/wood.png"
+      color="ff613e00"
+    >
+    </Graphics>
+  </CellDataChild>
+
+  <!-- Indestructible Dark Wood - for darker parts of the house -->
+  <CellDataChild
+    _parent="wood_static"
+    _inherit_reactions="0"
+    name="survival_wood_dark_indestructible"
+    ui_name="Reinforced Dark Wood"
+    tags="[static],[solid],[earth]"
+    burnable="0"
+    fire_hp="99999999"
+    hp="500000"
+    durability="100"
+    wang_color="ffAA5501"
+    solid_friction="0.9"
+    platform_type="1"
+    on_fire="0"
+    requires_oxygen="0"
+    temperature_of_fire="0"
+    autoignition_temperature="9999"
+    show_in_creative_mode="0"
+  >
+    <Graphics
+      texture_file="data/materials_gfx/wood_vertical.png"
+      color="ff413F24"
+    >
+    </Graphics>
+  </CellDataChild>
+
+</Materials>
+

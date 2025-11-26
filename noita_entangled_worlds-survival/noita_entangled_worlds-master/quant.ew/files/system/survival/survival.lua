@@ -12,6 +12,7 @@ local module = {}
 local kammi_house = nil
 local dropped_backpack = nil
 local storage_chest = nil
+local base_storage = nil
 
 -- Survival mode state
 local survival_state = {
@@ -28,11 +29,16 @@ local death_state = {
     is_dead = false,
     death_time = 0,
     death_location = nil,  -- {x, y}
+    last_seconds_left = nil,
 }
 
 -- Interaction cooldown
 local last_interact_frame = 0
 local INTERACT_COOLDOWN_FRAMES = 60  -- 1 second at 60fps
+
+-- Interior offset constants (must match kammi_house.lua)
+local INTERIOR_OFFSET_X = 0
+local INTERIOR_OFFSET_Y = -20
 
 -- ============================================================================
 -- INITIALIZATION
@@ -43,6 +49,7 @@ function module.on_late_init()
     kammi_house = dofile_once("mods/quant.ew/files/system/survival/kammi_house.lua")
     dropped_backpack = dofile_once("mods/quant.ew/files/system/survival/dropped_backpack.lua")
     storage_chest = dofile_once("mods/quant.ew/files/system/survival/storage_chest.lua")
+    base_storage = dofile_once("mods/quant.ew/files/system/survival/base_storage.lua")
     
     print("[Survival] Survival mode initialized")
 end
@@ -91,8 +98,15 @@ function module.handle_player_death(player_entity)
     
     -- If already dead (in delay), don't do anything
     if death_state.is_dead then
+        print("[Survival] Already in death state, ignoring duplicate death event")
         return true
     end
+    
+    -- Enter death state FIRST to prevent any duplicate calls
+    death_state.is_dead = true
+    death_state.death_time = GameGetFrameNum()
+    death_state.death_location = { x = x, y = y }
+    death_state.last_seconds_left = nil
     
     -- Create dropped backpack with player's spells at death location
     if dropped_backpack then
@@ -107,12 +121,6 @@ function module.handle_player_death(player_entity)
     
     -- Spawn ragdoll for visual feedback
     LoadRagdoll("mods/quant.ew/files/system/player/tmp/" .. ctx.my_id .. "_ragdoll.txt", x, y)
-    
-    -- Enter death state
-    death_state.is_dead = true
-    death_state.death_time = GameGetFrameNum()
-    death_state.death_location = { x = x, y = y }
-    death_state.last_seconds_left = nil
     
     -- === SIMPLE DEATH HANDLING (like Dead Isn't Dead) ===
     
@@ -135,7 +143,35 @@ function module.handle_player_death(player_entity)
         ComponentSetValue2(controls, "enabled", false)
     end
     
-    -- 4. Teleport player to death location immediately (they'll see their death spot)
+    -- 3b. Clear active item so held items (potions etc) don't stick to player
+    local inventory2 = EntityGetFirstComponentIncludingDisabled(player_entity, "Inventory2Component")
+    if inventory2 then
+        ComponentSetValue2(inventory2, "mActiveItem", 0)
+        ComponentSetValue2(inventory2, "mActualActiveItem", 0)
+    end
+    
+    -- 4. Make player semi-transparent during death countdown (20% alpha)
+    -- Recursive function to set alpha on entity and ALL descendants
+    local function set_all_sprite_alpha_recursive(entity, alpha)
+        if not entity or not EntityGetIsAlive(entity) then return end
+        
+        -- Set alpha on this entity's sprites
+        local sprites = EntityGetComponentIncludingDisabled(entity, "SpriteComponent") or {}
+        for _, sprite in ipairs(sprites) do
+            ComponentSetValue2(sprite, "alpha", alpha)
+        end
+        
+        -- Recursively process all children
+        local children = EntityGetAllChildren(entity) or {}
+        for _, child in ipairs(children) do
+            set_all_sprite_alpha_recursive(child, alpha)
+        end
+    end
+    
+    set_all_sprite_alpha_recursive(player_entity, 0.2)  -- 20% visible
+    print("[Survival] Set player alpha to 20%")
+    
+    -- 5. Keep player at death location during countdown
     EntitySetTransform(player_entity, x, y)
     
     print("[Survival] Entered death state - waiting " .. RESPAWN_DELAY .. " seconds")
@@ -158,16 +194,35 @@ function module.respawn_player()
         ComponentSetValue2(controls, "enabled", true)
     end
     
-    -- 2. Teleport to spawn point
+    -- 2. Restore player alpha to 100%
+    -- Recursive function to set alpha on entity and ALL descendants
+    local function set_all_sprite_alpha_recursive(entity, alpha)
+        if not entity or not EntityGetIsAlive(entity) then return end
+        
+        local sprites = EntityGetComponentIncludingDisabled(entity, "SpriteComponent") or {}
+        for _, sprite in ipairs(sprites) do
+            ComponentSetValue2(sprite, "alpha", alpha)
+        end
+        
+        local children = EntityGetAllChildren(entity) or {}
+        for _, child in ipairs(children) do
+            set_all_sprite_alpha_recursive(child, alpha)
+        end
+    end
+    
+    set_all_sprite_alpha_recursive(player_entity, 1.0)  -- 100% visible
+    print("[Survival] Restored player alpha to 100%")
+    
+    -- 3. Teleport to spawn point
     EntitySetTransform(player_entity, survival_state.spawn_point.x, survival_state.spawn_point.y)
     
-    -- 3. Reset velocity
+    -- 4. Reset velocity
     local char_comp = EntityGetFirstComponentIncludingDisabled(player_entity, "CharacterDataComponent")
     if char_comp then
         ComponentSetValue2(char_comp, "mVelocity", 0, 0)
     end
     
-    -- 4. Set health to 50% and give brief spawn protection
+    -- 5. Set health to 50% and give brief spawn protection
     local damage_model = EntityGetFirstComponentIncludingDisabled(player_entity, "DamageModelComponent")
     if damage_model then
         local max_hp = ComponentGetValue2(damage_model, "max_hp")
@@ -179,10 +234,24 @@ function module.respawn_player()
         ComponentSetValue2(damage_model, "air_in_lungs", ComponentGetValue2(damage_model, "air_in_lungs_max"))
     end
     
-    -- 5. Give starter wands
+    -- 6. Give starter wands
     give_starter_loadout(player_entity)
     
-    -- 6. Notify other players
+    -- 7. Restore player colors/cosmetics (EW custom sprites)
+    -- This restores the player's chosen color from the launcher
+    local cos = dofile_once("mods/quant.ew/files/system/player/player_cosmetics.lua")
+    if cos then
+        cos.player_color(player_entity)
+        cos.player_cosmetics(player_entity)
+        print("[Survival] Restored player cosmetics")
+    end
+    
+    -- 7b. Mark player as inside the house (for enter/exit prompt logic)
+    if kammi_house then
+        kammi_house.set_player_inside(true)
+    end
+    
+    -- 8. Notify other players
     rpc.player_respawned(ctx.my_id, survival_state.spawn_point.x, survival_state.spawn_point.y)
     
     GamePrint("You respawned at base! Your items are at death location.")
@@ -358,8 +427,15 @@ end
 function module.set_house_placed(x, y)
     survival_state.house_placed = true
     survival_state.house_position = { x = x, y = y }
-    -- Spawn point is inside the house (offset from placement)
-    survival_state.spawn_point = { x = x + 20, y = y + 10 }
+    -- Use the same spawn point as kammi_house's interior_pos (for "Enter Base")
+    -- This ensures respawn location matches the teleport location
+    if kammi_house then
+        survival_state.spawn_point = kammi_house.get_spawn_point()
+    end
+    if not survival_state.spawn_point then
+        -- Fallback if kammi_house isn't ready yet - use same offsets as kammi_house.lua
+        survival_state.spawn_point = { x = x + INTERIOR_OFFSET_X, y = y + INTERIOR_OFFSET_Y }
+    end
     
     GameAddFlagRun("survival_house_placed")
     
@@ -367,6 +443,7 @@ function module.set_house_placed(x, y)
     rpc.house_placed(x, y)
     
     print("[Survival] House placed at " .. x .. ", " .. y)
+    print("[Survival] Spawn point set to " .. survival_state.spawn_point.x .. ", " .. survival_state.spawn_point.y)
     GamePrint("Base established! You will respawn here on death.")
 end
 
@@ -471,6 +548,17 @@ function module.on_world_update()
     if storage_chest then
         storage_chest.render_ui()
     end
+    
+    -- Base storage: check for deposits and render UI
+    if base_storage then
+        -- Only check for deposits if house is placed and player is inside
+        if survival_state.house_placed and kammi_house and kammi_house.is_player_inside() then
+            base_storage.check_for_deposits()
+        end
+        
+        -- Render UI if open
+        base_storage.render_ui()
+    end
 end
 
 -- Returns true if an interaction was triggered
@@ -514,13 +602,16 @@ rpc.opts_everywhere()
 function rpc.house_placed(x, y)
     survival_state.house_placed = true
     survival_state.house_position = { x = x, y = y }
-    survival_state.spawn_point = { x = x + 20, y = y + 10 }
+    -- Use the same interior offset as kammi_house.lua for consistent spawn location
+    survival_state.spawn_point = { x = x + INTERIOR_OFFSET_X, y = y + INTERIOR_OFFSET_Y }
     
     GameAddFlagRun("survival_house_placed")
     
     if ctx.rpc_peer_id ~= ctx.my_id then
         GamePrint("Base established by " .. (ctx.rpc_player_data.name or "host"))
     end
+    
+    print("[Survival] RPC: House placed, spawn point: " .. survival_state.spawn_point.x .. ", " .. survival_state.spawn_point.y)
 end
 
 rpc.opts_reliable()

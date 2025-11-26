@@ -45,8 +45,8 @@ local GRID_ROWS = 6
 local SLOT_SIZE = 18  -- Slightly larger for visual clarity
 local SLOT_PADDING = 1
 
--- Interaction radius
-local INTERACT_RADIUS = 30
+-- Interaction radius (larger to avoid overlapping with wand pickup prompts)
+local INTERACT_RADIUS = 60
 
 -- ============================================================================
 -- DROPPED BACKPACK CREATION (On Death)
@@ -586,11 +586,13 @@ end
 -- RPC FUNCTIONS
 -- ============================================================================
 
+-- NOTE: We do NOT use opts_everywhere() here because we manually create the backpack locally
+-- in create_at_death(). This RPC only notifies OTHER players to create a visual copy.
 rpc.opts_reliable()
 function rpc.dropped_backpack_created(x, y, spell_data, owner_name)
-    -- This RPC is received by OTHER players only (not opts_everywhere)
-    -- Spawn the backpack locally for visibility
-    print("[Survival] RPC: Creating remote backpack for " .. owner_name)
+    -- This should only be received by OTHER players (not the one who died)
+    -- because we don't use opts_everywhere()
+    print("[Survival] RPC: Creating remote backpack for " .. owner_name .. " (peer: " .. tostring(ctx.rpc_peer_id) .. ")")
     
     local bp = EntityLoad(
         "mods/quant.ew/files/system/survival/entities/dropped_backpack.xml",

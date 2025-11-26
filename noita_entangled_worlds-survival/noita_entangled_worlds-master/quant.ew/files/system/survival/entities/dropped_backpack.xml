@@ -2,21 +2,13 @@
 <!-- Dropped Backpack Entity - Spawned when player dies, contains their spells -->
 <!-- Made fire/damage immune like the game's physics_die.xml -->
 <!-- NOT an item - just a static interactable prop -->
+<!-- NOTE: PhysicsImageShapeComponent renders the image, so we don't need a separate SpriteComponent -->
 <Entity 
     name="survival_dropped_backpack"
     tags="survival_dropped_backpack,teleportable_NOT,hittable,prop">
     
     <UIInfoComponent
         name="Dropped Backpack"
-    />
-    
-    <!-- Use chest_random sprite -->
-    <SpriteComponent
-        _tags="enabled_in_world"
-        image_file="data/buildings_gfx/chest_random.png"
-        z_index="10"
-        offset_x="10"
-        offset_y="10"
     />
     
     <PhysicsBodyComponent 
@@ -33,6 +25,7 @@
         on_death_really_leave_body="0"
     />
     
+    <!-- This component handles BOTH collision AND visual rendering -->
     <PhysicsImageShapeComponent 
         body_id="1"
         centered="1"

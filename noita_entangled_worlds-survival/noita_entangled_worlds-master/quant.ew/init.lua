@@ -35,6 +35,13 @@ dofile_once("data/scripts/lib/coroutines.lua")
 ModLuaFileAppend("data/scripts/gun/gun.lua", "mods/quant.ew/files/resource/append/gun.lua")
 ModLuaFileAppend("data/scripts/gun/gun_actions.lua", "mods/quant.ew/files/resource/append/action_fix.lua")
 
+-- Survival Mode: Add custom indestructible materials for the Kammi house
+-- These materials are always registered but only used when survival mode is active
+if ModDoesFileExist("mods/quant.ew/files/system/survival/materials/survival_materials.xml") then
+    ModMaterialsFileAdd("mods/quant.ew/files/system/survival/materials/survival_materials.xml")
+    print("[Survival] Custom materials registered")
+end
+
 if ModSettingGet("quant.ew.enable_log") or true then
     ModMagicNumbersFileAdd("mods/quant.ew/files/magic_numbers.xml")
 else
