@@ -1,6 +1,6 @@
 # Noita Entangled Worlds - Survival Mode Implementation Plan
 
-## Current Status (Updated: Nov 25, 2025)
+## Current Status (Updated: Nov 26, 2025)
 
 ### ✅ Completed
 - [x] **Proxy Launcher** - Survival Mode checkbox added to settings UI
@@ -12,23 +12,29 @@
 - [x] **Development Environment** - Rust, CMake, 32-bit target configured
 - [x] **Kammi Entity** - Found correct path: `data/entities/items/pickup/safe_haven.xml`
 - [x] **Kammi Spawning** - Player spawns with Kammi item in inventory
+- [x] **Kammi House Teleport** - E key to enter/exit base with zone detection
+- [x] **Dropped Backpack** - 6x6 UI, death handling, spell serialization working
+- [x] **Indestructible House** - Custom material (500k HP), modified PNG colors
+- [x] **Base Storage System** - Deposit/withdraw items in house inventory zones
+- [x] **Death System** - 5-second delay, sprite alpha fade, respawn at base
+- [x] **Network Sync** - RPC for house placement, backpacks, storage sync
 
 ### 🔄 In Progress
-- [ ] **Testing** - Verify full gameplay loop works
-- [ ] **Kammi House** - Placement detection and teleport functionality
-- [ ] **Dropped Backpack** - Death handling and UI
-- [ ] **Storage Chest** - Placement and shared inventory UI
+- [ ] **Persistence** - Save Kammi location across game sessions
+- [ ] **Default Spawn** - Use game starting location if no Kammi placed
 
 ### 📋 Not Started
-- [ ] **Indestructible Walls** - Use `rock_magic_gate` or custom material
-- [ ] **Network Sync** - RPC for multiplayer state sharing
-- [ ] **Polish** - Sprites, sounds, balance
+- [ ] **Storage Chest Item** - Placeable chest that works like base storage
+- [ ] **Polish** - Better sprites, sounds, balance
 
 ### Key Discoveries
 - **Kammi = safe_haven**: The Kammi item is `data/entities/items/pickup/safe_haven.xml` in game files
 - **Must use tagged release**: Master branch code differs from releases; use `v1.6.2` tag
 - **ewext + proxy must match**: Both built from same source to avoid protocol errors
 - **steam_api64.dll matters**: Must use the DLL from the same release
+- **PixelSceneComponent**: Used to place materials into the world from PNG files
+- **wang_color**: Material colors in PNG map to materials via this property in materials.xml
+- **Zone-based interaction**: Different areas of house trigger different prompts (exit vs inventory)
 
 ---
 

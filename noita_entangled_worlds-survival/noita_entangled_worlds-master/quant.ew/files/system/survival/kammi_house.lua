@@ -125,10 +125,57 @@ function kammi_house.track_kammi(entity_id)
     print("[Survival] Tracking Kammi entity: " .. tostring(entity_id))
 end
 
+-- Try to load persisted house location from globals (survives save/reload)
+function kammi_house.try_load_persisted_house()
+    if house_state.placed then
+        return true  -- Already have a house
+    end
+    
+    local placed = GlobalsGetValue("survival_house_placed", "0")
+    if placed == "1" then
+        local x_str = GlobalsGetValue("survival_house_x", "")
+        local y_str = GlobalsGetValue("survival_house_y", "")
+        
+        if x_str ~= "" and y_str ~= "" then
+            local x = tonumber(x_str)
+            local y = tonumber(y_str)
+            
+            if x and y then
+                print("[Survival] Loading persisted house location: " .. x .. ", " .. y)
+                
+                -- Set up house state without calling register_house (to avoid re-persisting)
+                house_state.placed = true
+                house_state.position = { x = x, y = y }
+                house_state.interior_pos = { 
+                    x = x + INTERIOR_OFFSET_X, 
+                    y = y + INTERIOR_OFFSET_Y 
+                }
+                house_state.exterior_pos = { 
+                    x = x + EXTERIOR_OFFSET_X, 
+                    y = y + EXTERIOR_OFFSET_Y 
+                }
+                
+                -- Notify the survival system
+                CrossCall("survival_house_placed", x, y)
+                
+                GamePrint("Base location restored!")
+                return true
+            end
+        end
+    end
+    
+    return false
+end
+
 -- Called each frame to detect when a Kammi house has been spawned
 function kammi_house.check_for_placed_house()
     if house_state.placed then
         return  -- Already have a house
+    end
+    
+    -- Method 0: Try to load persisted house location first
+    if kammi_house.try_load_persisted_house() then
+        return
     end
     
     -- Method 1: Track our given Kammi item
@@ -200,6 +247,12 @@ function kammi_house.register_house(x, y, entity)
     if entity and entity ~= 0 then
         EntityAddTag(entity, "survival_house")
     end
+    
+    -- Persist the house location so it survives save/reload
+    GlobalsSetValue("survival_house_x", tostring(x))
+    GlobalsSetValue("survival_house_y", tostring(y))
+    GlobalsSetValue("survival_house_placed", "1")
+    print("[Survival] House location persisted to globals")
     
     -- Notify the survival system
     CrossCall("survival_house_placed", x, y)

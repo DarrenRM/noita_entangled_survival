@@ -40,6 +40,10 @@ local INTERACT_COOLDOWN_FRAMES = 60  -- 1 second at 60fps
 local INTERIOR_OFFSET_X = 0
 local INTERIOR_OFFSET_Y = -20
 
+-- Default player spawn location (from magic_numbers.xml)
+local DEFAULT_SPAWN_X = 227
+local DEFAULT_SPAWN_Y = -85
+
 -- ============================================================================
 -- INITIALIZATION
 -- ============================================================================
@@ -61,14 +65,26 @@ end
 function module.on_local_player_spawn(my_player)
     print("[Survival] Player spawned, is_host: " .. tostring(ctx.is_host))
     
-    -- Give host the Kammi item on first spawn
+    -- Try to load persisted house location first (for save/reload)
+    if kammi_house then
+        kammi_house.try_load_persisted_house()
+    end
+    
+    -- Give host the Kammi item on first spawn (only if house not already placed)
     if ctx.is_host and not GameHasFlagRun("survival_kammi_given") then
-        GameAddFlagRun("survival_kammi_given")
-        
-        -- Give Kammi to host
-        if kammi_house then
-            kammi_house.give_to_player(my_player.entity)
-            GamePrint("Survival Mode: You have the Kammi house item!")
+        -- Check if house was loaded from persistence
+        if not (kammi_house and kammi_house.is_placed()) then
+            GameAddFlagRun("survival_kammi_given")
+            
+            -- Give Kammi to host
+            if kammi_house then
+                kammi_house.give_to_player(my_player.entity)
+                GamePrint("Survival Mode: You have the Kammi house item!")
+            end
+        else
+            -- House already exists from persistence, just mark as given
+            GameAddFlagRun("survival_kammi_given")
+            print("[Survival] House already placed from persistence, not giving new Kammi")
         end
     end
     
@@ -90,10 +106,11 @@ function module.handle_player_death(player_entity)
     local x, y = EntityGetTransform(player_entity)
     print("[Survival] Player died at " .. x .. ", " .. y)
     
-    -- Only proceed if we have a spawn point (house placed)
+    -- Use default spawn location if no house is placed
     if not survival_state.spawn_point then
-        GamePrint("No base! Place Kammi house to enable respawning.")
-        return false  -- Let default death handling occur
+        survival_state.spawn_point = { x = DEFAULT_SPAWN_X, y = DEFAULT_SPAWN_Y }
+        GamePrint("No base placed - respawning at starting location")
+        print("[Survival] Using default spawn location: " .. DEFAULT_SPAWN_X .. ", " .. DEFAULT_SPAWN_Y)
     end
     
     -- If already dead (in delay), don't do anything
