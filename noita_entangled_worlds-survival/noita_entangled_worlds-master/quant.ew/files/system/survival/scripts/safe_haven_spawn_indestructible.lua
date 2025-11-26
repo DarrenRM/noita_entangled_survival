@@ -42,7 +42,8 @@ elseif t == throw_time + time_spawn then
     EntityLoad("data/entities/props/physics/lantern_small.xml", pos_x - 1, pos_y - 32)
     EntityLoad("data/entities/props/furniture_bed.xml", pos_x - 36, pos_y - 8)
     EntityLoad("data/entities/props/furniture_wood_table.xml", pos_x + 41, pos_y - 8)
-    EntityLoad("data/entities/props/physics_box_explosive.xml", pos_x + 46, pos_y - 12)
+    -- Use harmless wooden box instead of explosive TNT for survival mode
+    EntityLoad("data/entities/props/physics_box_harmless.xml", pos_x + 46, pos_y - 12)
     
     -- cleanup
     EntityKill(entity_id)

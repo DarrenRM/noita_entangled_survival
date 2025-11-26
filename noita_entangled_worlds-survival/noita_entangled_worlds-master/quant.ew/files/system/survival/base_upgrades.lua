@@ -130,92 +130,16 @@ function base_upgrades.give_relocate_kammi()
         return false
     end
     
-    local x, y = EntityGetTransform(player_entity)
-    
-    -- Load the indestructible Kammi item (same as the one given at start)
-    local kammi = EntityLoad("mods/quant.ew/files/system/survival/entities/safe_haven_indestructible.xml", x, y)
-    
-    if kammi and kammi ~= 0 then
-        -- Tag it so we can track when it's used
-        EntityAddTag(kammi, "survival_kammi")
-        EntityAddTag(kammi, "survival_relocate_kammi")  -- Mark as relocation kammi
-        
-        -- Put it in player's inventory
-        local children = EntityGetAllChildren(player_entity) or {}
-        for _, child in ipairs(children) do
-            if EntityGetName(child) == "inventory_quick" then
-                EntityAddChild(child, kammi)
-                
-                -- Find an empty slot (slots 4-7 are item slots)
-                local empty_slot = find_empty_quick_slot(player_entity)
-                if not empty_slot then
-                    -- No room, drop it on the ground instead
-                    EntityRemoveFromParent(kammi)
-                    EntitySetTransform(kammi, x, y - 10)
-                    GamePrint("Inventory full! Kammi dropped on ground.")
-                    return true  -- Still counts as success
-                end
-                
-                local item_comp = EntityGetFirstComponentIncludingDisabled(kammi, "ItemComponent")
-                if item_comp then
-                    ComponentSetValue2(item_comp, "inventory_slot", empty_slot, 0)
-                    ComponentSetValue2(item_comp, "has_been_picked_by_player", true)
-                end
-                
-                EntitySetComponentsWithTagEnabled(kammi, "enabled_in_world", false)
-                EntitySetComponentsWithTagEnabled(kammi, "enabled_in_hand", false)
-                EntitySetComponentsWithTagEnabled(kammi, "enabled_in_inventory", true)
-                
-                -- Track this Kammi in kammi_house module
-                if kammi_house then
-                    kammi_house.track_kammi(kammi)
-                end
-                
-                print("[Survival] Relocate Kammi given to player")
-                GamePrint("Received Kammi! Throw it to relocate your base.")
-                return true
-            end
-        end
+    -- Use kammi_house.give_to_player with is_relocation = true
+    -- This properly tracks the Kammi and handles all the inventory logic
+    if kammi_house then
+        kammi_house.give_to_player(player_entity, true)  -- true = is_relocation
+        return true
     else
-        print("[Survival] ERROR: Failed to load Kammi entity for relocation")
+        print("[Survival] ERROR: kammi_house module not available")
         GamePrint("Error: Could not create Kammi item")
+        return false
     end
-    
-    return false
-end
-
--- Helper function to find empty inventory slot
-function find_empty_quick_slot(player_entity)
-    local used_slots = {}
-    
-    local children = EntityGetAllChildren(player_entity) or {}
-    for _, child in ipairs(children) do
-        if EntityGetName(child) == "inventory_quick" then
-            local items = EntityGetAllChildren(child) or {}
-            for _, item in ipairs(items) do
-                local item_comp = EntityGetFirstComponentIncludingDisabled(item, "ItemComponent")
-                if item_comp then
-                    local slot = ComponentGetValue2(item_comp, "inventory_slot")
-                    used_slots[slot] = true
-                end
-            end
-            break
-        end
-    end
-    
-    -- Try item slots first (4-7), then wand slots (0-3) as fallback
-    for slot = 4, 7 do
-        if not used_slots[slot] then
-            return slot
-        end
-    end
-    for slot = 0, 3 do
-        if not used_slots[slot] then
-            return slot
-        end
-    end
-    
-    return nil  -- No empty slots
 end
 
 -- ============================================================================

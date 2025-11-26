@@ -4,10 +4,22 @@
 -- 
 -- Spell data is serialized as a simple delimited string (action_id|icon;...)
 -- This is more reliable than bitser for simple data and avoids deserialization errors
+--
+-- PERSISTENCE & SYNC:
+-- - Backpacks are tracked by a global ID (GID) = peer_id + "_" + frame_num
+-- - Host persists all backpacks to Globals
+-- - Late joiners receive full backpack list from host
 
 local rpc = net.new_rpc_namespace()
 
 local dropped_backpack = {}
+
+-- Track all active backpacks (by GID)
+-- Format: { [gid] = { entity = id, x = x, y = y, spell_data = "...", owner_name = "..." } }
+local active_backpacks = {}
+
+-- Next GID counter (host-assigned)
+local next_gid = 1
 
 -- Build spell lookup table (same approach as EZWand.lua)
 local spell_lookup = {}
@@ -67,6 +79,185 @@ local SLOT_PADDING = 1
 local INTERACT_RADIUS = 60
 
 -- ============================================================================
+-- HELPER FUNCTIONS
+-- ============================================================================
+
+-- Parse spell data string into array of spell objects
+function dropped_backpack.parse_spell_data(spell_data_string)
+    local spells = {}
+    if not spell_data_string or spell_data_string == "" then
+        return spells
+    end
+    
+    for spell_str in string.gmatch(spell_data_string, "[^;]+") do
+        local action_id, icon = string.match(spell_str, "([^|]*)|?(.*)")
+        if action_id and action_id ~= "" then
+            table.insert(spells, {
+                action_id = action_id,
+                ui_sprite = icon or "",
+            })
+        end
+    end
+    
+    return spells
+end
+
+-- Serialize spell array back to string
+local function serialize_spell_array(spells)
+    local spell_strings = {}
+    for _, spell in ipairs(spells) do
+        table.insert(spell_strings, (spell.action_id or "") .. "|" .. (spell.ui_sprite or ""))
+    end
+    return table.concat(spell_strings, ";")
+end
+
+-- Get GID from backpack entity
+local function get_backpack_gid(entity)
+    local all_storage = EntityGetComponentIncludingDisabled(entity, "VariableStorageComponent") or {}
+    for _, comp in ipairs(all_storage) do
+        local name = ComponentGetValue2(comp, "name")
+        if name == "backpack_gid" then
+            return ComponentGetValue2(comp, "value_string")
+        end
+    end
+    return nil
+end
+
+-- ============================================================================
+-- PERSISTENCE (Save/Load backpacks to Globals)
+-- ============================================================================
+
+-- Serialize all active backpacks for persistence
+local function serialize_backpacks_for_persistence()
+    local parts = {}
+    for gid, data in pairs(active_backpacks) do
+        -- Format: gid~x~y~spell_data~owner_name
+        -- Using ~ as separator since spell_data uses | and ;
+        local part = gid .. "~" .. 
+                    tostring(data.x) .. "~" .. 
+                    tostring(data.y) .. "~" .. 
+                    (data.spell_data or "") .. "~" .. 
+                    (data.owner_name or "Unknown")
+        table.insert(parts, part)
+    end
+    return table.concat(parts, "###")
+end
+
+-- Deserialize backpacks from persistence
+local function deserialize_backpacks_from_persistence(data_str)
+    local backpacks = {}
+    if not data_str or data_str == "" then
+        return backpacks
+    end
+    
+    for part in string.gmatch(data_str, "[^#]+") do
+        -- Skip empty parts from ### separator
+        if part ~= "" and part ~= "#" then
+            local fields = {}
+            for field in string.gmatch(part, "[^~]*") do
+                table.insert(fields, field)
+            end
+            
+            if #fields >= 5 then
+                local gid = fields[1]
+                backpacks[gid] = {
+                    x = tonumber(fields[2]) or 0,
+                    y = tonumber(fields[3]) or 0,
+                    spell_data = fields[4] or "",
+                    owner_name = fields[5] or "Unknown",
+                    entity = nil,  -- Will be spawned
+                }
+            end
+        end
+    end
+    
+    return backpacks
+end
+
+-- Save backpacks to Globals (host only)
+local function save_backpacks_to_globals()
+    local data_str = serialize_backpacks_for_persistence()
+    GlobalsSetValue("survival_dropped_backpacks", data_str)
+    GlobalsSetValue("survival_dropped_backpacks_next_gid", tostring(next_gid))
+    print("[Survival] Saved " .. table_count(active_backpacks) .. " dropped backpacks to persistence")
+end
+
+-- Helper to count table entries
+local function table_count(t)
+    local count = 0
+    for _ in pairs(t) do count = count + 1 end
+    return count
+end
+
+-- Load backpacks from Globals and spawn entities (host only)
+local function load_backpacks_from_globals()
+    local data_str = GlobalsGetValue("survival_dropped_backpacks", "")
+    local gid_str = GlobalsGetValue("survival_dropped_backpacks_next_gid", "1")
+    next_gid = tonumber(gid_str) or 1
+    
+    if data_str ~= "" then
+        local loaded = deserialize_backpacks_from_persistence(data_str)
+        
+        -- Spawn entities for each loaded backpack
+        for gid, data in pairs(loaded) do
+            local bp = EntityLoad(
+                "mods/quant.ew/files/system/survival/entities/dropped_backpack.xml",
+                data.x, data.y
+            )
+            
+            if bp and bp ~= 0 then
+                -- Set GID on entity
+                local gid_comp = EntityAddComponent2(bp, "VariableStorageComponent", {
+                    name = "backpack_gid",
+                    value_string = gid,
+                })
+                
+                -- Update storage components
+                local all_storage = EntityGetComponentIncludingDisabled(bp, "VariableStorageComponent") or {}
+                for _, comp in ipairs(all_storage) do
+                    local name = ComponentGetValue2(comp, "name")
+                    if name == "spell_data" then
+                        ComponentSetValue2(comp, "value_string", data.spell_data)
+                    elseif name == "owner_name" then
+                        ComponentSetValue2(comp, "value_string", data.owner_name)
+                    end
+                end
+                
+                data.entity = bp
+                active_backpacks[gid] = data
+                print("[Survival] Loaded backpack GID " .. gid .. " at " .. data.x .. ", " .. data.y)
+            end
+        end
+        
+        print("[Survival] Loaded " .. table_count(active_backpacks) .. " dropped backpacks from persistence")
+        return true
+    end
+    return false
+end
+
+-- ============================================================================
+-- INITIALIZATION
+-- ============================================================================
+
+function dropped_backpack.initialize()
+    if ctx.is_host then
+        -- Host loads from persistence
+        if load_backpacks_from_globals() then
+            print("[Survival] Host loaded dropped backpacks from persistence")
+        else
+            print("[Survival] Host has no persisted dropped backpacks")
+        end
+    end
+end
+
+function dropped_backpack.request_sync_from_host()
+    if not ctx.is_host then
+        print("[Survival] Requesting dropped backpack sync from host...")
+        rpc.request_backpack_sync()
+    end
+end
+
+-- ============================================================================
 -- DROPPED BACKPACK CREATION (On Death)
 -- ============================================================================
 
@@ -80,6 +271,10 @@ function dropped_backpack.create_at_death(player_data, x, y)
         print("[Survival] No spells to save in dropped backpack")
         return nil
     end
+    
+    -- Generate unique GID for this backpack
+    local gid = tostring(ctx.my_id) .. "_" .. tostring(GameGetFrameNum())
+    next_gid = next_gid + 1
     
     -- Spawn dropped backpack entity
     local bp_entity = EntityLoad(
@@ -101,6 +296,12 @@ function dropped_backpack.create_at_death(player_data, x, y)
     local spell_data_string = table.concat(spell_strings, ";")
     print("[Survival] Spell data string: " .. spell_data_string)
     
+    -- Add GID component
+    EntityAddComponent2(bp_entity, "VariableStorageComponent", {
+        name = "backpack_gid",
+        value_string = gid,
+    })
+    
     -- Find and update existing storage components (from XML)
     local all_storage = EntityGetComponentIncludingDisabled(bp_entity, "VariableStorageComponent") or {}
     for _, comp in ipairs(all_storage) do
@@ -114,10 +315,25 @@ function dropped_backpack.create_at_death(player_data, x, y)
         end
     end
     
-    print("[Survival] Dropped backpack created with " .. #spells .. " spells (entity: " .. tostring(bp_entity) .. ")")
+    -- Track in active backpacks
+    local owner_name = player_data.name or "Unknown"
+    active_backpacks[gid] = {
+        entity = bp_entity,
+        x = x,
+        y = y,
+        spell_data = spell_data_string,
+        owner_name = owner_name,
+    }
     
-    -- Notify network - only send to OTHER players, not ourselves
-    rpc.dropped_backpack_created(x, y, spell_data_string, player_data.name or "Unknown")
+    print("[Survival] Dropped backpack created with GID " .. gid .. ", " .. #spells .. " spells")
+    
+    -- Host saves to persistence
+    if ctx.is_host then
+        save_backpacks_to_globals()
+    end
+    
+    -- Notify network - send to OTHER players with GID
+    rpc.dropped_backpack_created(gid, x, y, spell_data_string, owner_name)
     
     return bp_entity
 end
@@ -347,8 +563,19 @@ function dropped_backpack.take_spell(slot_index)
         -- Update dropped backpack entity storage
         update_backpack_storage()
         
-        -- Sync
-        rpc.spell_taken_from_dropped_backpack(open_backpack_entity, slot_index)
+        -- Get GID for sync
+        local gid = get_backpack_gid(open_backpack_entity)
+        local new_spell_data = serialize_spell_array(open_backpack_spells)
+        
+        -- Sync to all players
+        if gid then
+            rpc.spell_taken_from_backpack(gid, slot_index, new_spell_data)
+            
+            -- Update active_backpacks tracking
+            if active_backpacks[gid] then
+                active_backpacks[gid].spell_data = new_spell_data
+            end
+        end
         
         -- Display name
         local display_name = spell_data.action_id
@@ -363,7 +590,15 @@ function dropped_backpack.take_spell(slot_index)
         -- Check if backpack is now empty
         if #open_backpack_spells == 0 then
             print("[Survival] Backpack emptied, destroying entity")
-            EntityKill(open_backpack_entity)
+            
+            -- Notify all players to destroy
+            if gid then
+                rpc.backpack_destroyed(gid)
+            else
+                -- Fallback: just kill locally
+                EntityKill(open_backpack_entity)
+            end
+            
             dropped_backpack.close()
             GamePrint("All spells retrieved! Backpack removed.")
         end
@@ -669,13 +904,16 @@ end
 -- RPC FUNCTIONS
 -- ============================================================================
 
--- NOTE: We do NOT use opts_everywhere() here because we manually create the backpack locally
--- in create_at_death(). This RPC only notifies OTHER players to create a visual copy.
+-- Backpack created - received by OTHER players
 rpc.opts_reliable()
-function rpc.dropped_backpack_created(x, y, spell_data, owner_name)
-    -- This should only be received by OTHER players (not the one who died)
-    -- because we don't use opts_everywhere()
-    print("[Survival] RPC: Creating remote backpack for " .. owner_name .. " (peer: " .. tostring(ctx.rpc_peer_id) .. ")")
+function rpc.dropped_backpack_created(gid, x, y, spell_data, owner_name)
+    -- Don't create if we already have this backpack (we're the creator)
+    if active_backpacks[gid] then
+        print("[Survival] RPC: Backpack GID " .. gid .. " already exists locally, skipping")
+        return
+    end
+    
+    print("[Survival] RPC: Creating remote backpack GID " .. gid .. " for " .. owner_name)
     
     local bp = EntityLoad(
         "mods/quant.ew/files/system/survival/entities/dropped_backpack.xml",
@@ -683,6 +921,12 @@ function rpc.dropped_backpack_created(x, y, spell_data, owner_name)
     )
     
     if bp and bp ~= 0 then
+        -- Add GID component
+        EntityAddComponent2(bp, "VariableStorageComponent", {
+            name = "backpack_gid",
+            value_string = gid,
+        })
+        
         -- Update storage components
         local all_storage = EntityGetComponentIncludingDisabled(bp, "VariableStorageComponent") or {}
         for _, comp in ipairs(all_storage) do
@@ -693,19 +937,97 @@ function rpc.dropped_backpack_created(x, y, spell_data, owner_name)
                 ComponentSetValue2(comp, "value_string", owner_name)
             end
         end
+        
+        -- Track in active backpacks
+        active_backpacks[gid] = {
+            entity = bp,
+            x = x,
+            y = y,
+            spell_data = spell_data,
+            owner_name = owner_name,
+        }
     end
     
     GamePrint(owner_name .. "'s dropped backpack appeared!")
 end
 
+-- Spell taken from backpack - sync to all players
 rpc.opts_reliable()
-function rpc.spell_taken_from_dropped_backpack(backpack_id, slot_index)
-    -- Another player took a spell, update local state if we have this dropped backpack open
-    if open_backpack_entity == backpack_id and open_backpack_spells then
-        table.remove(open_backpack_spells, slot_index)
+rpc.opts_everywhere()
+function rpc.spell_taken_from_backpack(gid, slot_index, new_spell_data)
+    local backpack_data = active_backpacks[gid]
+    if not backpack_data then
+        print("[Survival] RPC: Unknown backpack GID " .. gid)
+        return
+    end
+    
+    -- Update the spell data
+    backpack_data.spell_data = new_spell_data
+    
+    -- Update entity if it exists
+    if backpack_data.entity and EntityGetIsAlive(backpack_data.entity) then
+        local all_storage = EntityGetComponentIncludingDisabled(backpack_data.entity, "VariableStorageComponent") or {}
+        for _, comp in ipairs(all_storage) do
+            local name = ComponentGetValue2(comp, "name")
+            if name == "spell_data" then
+                ComponentSetValue2(comp, "value_string", new_spell_data)
+            end
+        end
+    end
+    
+    -- Update UI if this backpack is open
+    if open_backpack_entity and backpack_data.entity == open_backpack_entity then
+        -- Re-parse spells from updated data
+        open_backpack_spells = dropped_backpack.parse_spell_data(new_spell_data)
         
+        -- Close if empty
         if #open_backpack_spells == 0 then
             dropped_backpack.close()
+        end
+    end
+    
+    -- Host saves to persistence
+    if ctx.is_host then
+        save_backpacks_to_globals()
+    end
+end
+
+-- Backpack destroyed (all spells taken)
+rpc.opts_reliable()
+rpc.opts_everywhere()
+function rpc.backpack_destroyed(gid)
+    local backpack_data = active_backpacks[gid]
+    if backpack_data then
+        -- Kill entity if it exists
+        if backpack_data.entity and EntityGetIsAlive(backpack_data.entity) then
+            EntityKill(backpack_data.entity)
+        end
+        
+        -- Close UI if this backpack was open
+        if open_backpack_entity and backpack_data.entity == open_backpack_entity then
+            dropped_backpack.close()
+        end
+        
+        -- Remove from tracking
+        active_backpacks[gid] = nil
+        
+        -- Host saves to persistence
+        if ctx.is_host then
+            save_backpacks_to_globals()
+        end
+        
+        print("[Survival] Backpack GID " .. gid .. " destroyed")
+    end
+end
+
+-- Request sync from host (for late joiners)
+rpc.opts_reliable()
+function rpc.request_backpack_sync()
+    if ctx.is_host then
+        print("[Survival] Backpack sync requested by peer " .. tostring(ctx.rpc_peer_id))
+        -- Send all active backpacks
+        for gid, data in pairs(active_backpacks) do
+            rpc.dropped_backpack_created(gid, data.x, data.y, data.spell_data, data.owner_name)
         end
     end
 end

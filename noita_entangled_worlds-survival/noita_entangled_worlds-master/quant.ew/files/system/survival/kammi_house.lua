@@ -61,7 +61,9 @@ local INTERACT_COOLDOWN_FRAMES = 60  -- 1 second at 60fps
 -- GIVE KAMMI TO PLAYER
 -- ============================================================================
 
-function kammi_house.give_to_player(player_entity)
+-- Give a Kammi item to the player
+-- is_relocation: if true, this Kammi is for relocating an existing base
+function kammi_house.give_to_player(player_entity, is_relocation)
     local x, y = EntityGetTransform(player_entity)
     
     -- Load our INDESTRUCTIBLE Kammi item for Survival Mode
@@ -71,6 +73,11 @@ function kammi_house.give_to_player(player_entity)
     if kammi and kammi ~= 0 then
         -- Tag it so we can track when it's used
         EntityAddTag(kammi, "survival_kammi")
+        
+        -- Tag relocation Kammis specially so we can identify them
+        if is_relocation then
+            EntityAddTag(kammi, "survival_kammi_relocation")
+        end
         
         -- Put it in player's inventory
         local children = EntityGetAllChildren(player_entity) or {}
@@ -89,11 +96,15 @@ function kammi_house.give_to_player(player_entity)
                 EntitySetComponentsWithTagEnabled(kammi, "enabled_in_inventory", true)
                 
                 -- Track this Kammi so we know when it's used
-                kammi_house.track_kammi(kammi)
+                kammi_house.track_kammi(kammi, is_relocation)
                 
-                print("[Survival] Kammi given to player")
-                GamePrint("You received the Kammi house!")
-                GamePrint("Throw it to place your base!")
+                print("[Survival] Kammi given to player (relocation: " .. tostring(is_relocation or false) .. ")")
+                if is_relocation then
+                    GamePrint("Throw the Kammi to relocate your base!")
+                else
+                    GamePrint("You received the Kammi house!")
+                    GamePrint("Throw it to place your base!")
+                end
                 break
             end
         end
@@ -110,10 +121,12 @@ end
 -- Track the Kammi item we gave to the player
 local tracked_kammi_entity = nil
 local tracked_kammi_last_pos = nil
+local tracked_kammi_is_relocation = false  -- Is this a relocation Kammi (from upgrade)?
 
-function kammi_house.track_kammi(entity_id)
+function kammi_house.track_kammi(entity_id, is_relocation)
     tracked_kammi_entity = entity_id
-    print("[Survival] Tracking Kammi entity: " .. tostring(entity_id))
+    tracked_kammi_is_relocation = is_relocation or false
+    print("[Survival] Tracking Kammi entity: " .. tostring(entity_id) .. " (relocation: " .. tostring(tracked_kammi_is_relocation) .. ")")
 end
 
 -- Try to load persisted house location from globals (survives save/reload)
@@ -156,8 +169,29 @@ end
 
 -- Called each frame to detect when a Kammi house has been spawned
 function kammi_house.check_for_placed_house()
+    -- Check for tracked relocation Kammi first (even if house is already placed)
+    if tracked_kammi_entity and tracked_kammi_is_relocation then
+        if EntityGetIsAlive(tracked_kammi_entity) then
+            -- Still alive, update last known position
+            local x, y = EntityGetTransform(tracked_kammi_entity)
+            if x and y then
+                tracked_kammi_last_pos = { x = x, y = y }
+            end
+        else
+            -- Relocation Kammi was used - relocate the base!
+            if tracked_kammi_last_pos then
+                print("[Survival] Relocation Kammi used at " .. tracked_kammi_last_pos.x .. ", " .. tracked_kammi_last_pos.y)
+                kammi_house.relocate_base(tracked_kammi_last_pos.x, tracked_kammi_last_pos.y)
+                tracked_kammi_entity = nil
+                tracked_kammi_last_pos = nil
+                tracked_kammi_is_relocation = false
+                return
+            end
+        end
+    end
+    
     if house_state.placed then
-        return  -- Already have a house
+        return  -- Already have a house (and not tracking a relocation Kammi)
     end
     
     -- Method 0: Try to load persisted house location first
@@ -165,8 +199,8 @@ function kammi_house.check_for_placed_house()
         return
     end
     
-    -- Method 1: Track our given Kammi item
-    if tracked_kammi_entity then
+    -- Method 1: Track our given Kammi item (initial placement)
+    if tracked_kammi_entity and not tracked_kammi_is_relocation then
         if EntityGetIsAlive(tracked_kammi_entity) then
             -- Still alive, update last known position
             local x, y = EntityGetTransform(tracked_kammi_entity)
@@ -239,6 +273,39 @@ function kammi_house.register_house(x, y, entity)
     
     -- Sync to network
     rpc.house_registered(x, y)
+end
+
+-- Relocate the base to a new location (called when relocation Kammi is used)
+function kammi_house.relocate_base(x, y)
+    print("[Survival] Relocating base from " .. 
+          (house_state.position and (house_state.position.x .. ", " .. house_state.position.y) or "nil") ..
+          " to " .. x .. ", " .. y)
+    
+    -- Store old position for reference
+    local old_pos = house_state.position
+    
+    -- Update house state to new location
+    house_state.position = { x = x, y = y }
+    house_state.interior_pos = { 
+        x = x + INTERIOR_OFFSET_X, 
+        y = y + INTERIOR_OFFSET_Y 
+    }
+    house_state.entity = nil  -- New house entity will be detected if needed
+    
+    print("[Survival] New spawn point: " .. house_state.interior_pos.x .. ", " .. house_state.interior_pos.y)
+    
+    -- Persist the new house location
+    GlobalsSetValue("survival_house_x", tostring(x))
+    GlobalsSetValue("survival_house_y", tostring(y))
+    print("[Survival] New house location persisted to globals")
+    
+    -- Notify the survival system about the relocation
+    CrossCall("survival_base_relocated", x, y, old_pos and old_pos.x or 0, old_pos and old_pos.y or 0)
+    
+    -- Sync to network
+    rpc.base_relocated(x, y)
+    
+    GamePrint("Base relocated!")
 end
 
 -- ============================================================================
@@ -522,6 +589,28 @@ function rpc.house_registered(x, y)
         }
         
         GamePrint("Base established by " .. (ctx.rpc_player_data.name or "host"))
+    end
+end
+
+function rpc.base_relocated(x, y)
+    if ctx.rpc_peer_id ~= ctx.my_id then
+        -- Another player relocated the base
+        local old_pos = house_state.position
+        
+        house_state.position = { x = x, y = y }
+        house_state.interior_pos = { 
+            x = x + INTERIOR_OFFSET_X, 
+            y = y + INTERIOR_OFFSET_Y 
+        }
+        
+        -- Persist the new location for this client too
+        GlobalsSetValue("survival_house_x", tostring(x))
+        GlobalsSetValue("survival_house_y", tostring(y))
+        
+        -- Notify survival system
+        CrossCall("survival_base_relocated", x, y, old_pos and old_pos.x or 0, old_pos and old_pos.y or 0)
+        
+        GamePrint("Base relocated by " .. (ctx.rpc_player_data.name or "teammate"))
     end
 end
 

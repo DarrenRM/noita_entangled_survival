@@ -14,6 +14,9 @@
 --    - Drop items inside house to deposit
 --    - Press E to view/withdraw items
 --    - Starter spells generated on first base placement
+-- 4. Holy Mountain upgrades
+--    - Castle statue spawns in Holy Mountains
+--    - Provides upgrade shop similar to base upgrades
 --
 -- ARCHITECTURE:
 -- This module loads sub-modules and coordinates between them:
@@ -21,6 +24,7 @@
 -- - dropped_backpack.lua: Death backpack creation and UI
 -- - base_storage.lua: House interior inventory system
 -- - base_upgrades.lua: Purchasable upgrades in the base UI
+-- - holy_mountain_upgrades.lua: Holy Mountain upgrade statue
 
 local rpc = net.new_rpc_namespace()
 
@@ -31,6 +35,7 @@ local kammi_house = nil
 local dropped_backpack = nil
 local base_storage = nil
 local base_upgrades = nil
+local holy_mountain_upgrades = nil
 
 -- Survival mode state
 local survival_state = {
@@ -71,6 +76,7 @@ function module.on_late_init()
     dropped_backpack = dofile_once("mods/quant.ew/files/system/survival/dropped_backpack.lua")
     base_storage = dofile_once("mods/quant.ew/files/system/survival/base_storage.lua")
     base_upgrades = dofile_once("mods/quant.ew/files/system/survival/base_upgrades.lua")
+    holy_mountain_upgrades = dofile_once("mods/quant.ew/files/system/survival/holy_mountain_upgrades.lua")
     
     -- Pass module references (CrossCall doesn't return values in EW)
     if base_storage and kammi_house then
@@ -84,6 +90,21 @@ function module.on_late_init()
     end
     if base_storage and base_upgrades then
         base_storage.set_base_upgrades(base_upgrades)
+    end
+    
+    -- Wire up holy_mountain_upgrades
+    if holy_mountain_upgrades then
+        holy_mountain_upgrades.set_kammi_house(kammi_house)
+    end
+    
+    -- Initialize storage (loads from persistence on host)
+    if base_storage then
+        base_storage.initialize()
+    end
+    
+    -- Initialize dropped backpack system (loads persisted backpacks)
+    if dropped_backpack then
+        dropped_backpack.initialize()
     end
     
     print("[Survival] Survival mode initialized")
@@ -116,6 +137,18 @@ function module.on_local_player_spawn(my_player)
             -- House already exists from persistence, just mark as given
             GameAddFlagRun("survival_kammi_given")
             print("[Survival] House already placed from persistence, not giving new Kammi")
+        end
+    end
+    
+    -- Non-host players request sync from host after a short delay
+    if not ctx.is_host then
+        -- Request storage sync from host
+        if base_storage then
+            base_storage.request_sync_from_host()
+        end
+        -- Request dropped backpack sync from host
+        if dropped_backpack then
+            dropped_backpack.request_sync_from_host()
         end
     end
     
@@ -461,9 +494,9 @@ function give_starter_loadout(player_entity)
                     ComponentSetValue2(item_comp, "has_been_picked_by_player", true)
                 end
                 
-                -- Set correct visibility tags
+                -- Set correct visibility tags for inventory
+                -- Note: enabled_in_hand will be managed by the game when item becomes active
                 EntitySetComponentsWithTagEnabled(wand, "enabled_in_world", false)
-                EntitySetComponentsWithTagEnabled(wand, "enabled_in_hand", false)
                 EntitySetComponentsWithTagEnabled(wand, "enabled_in_inventory", true)
                 
                 if i == 1 then first_wand = wand end
@@ -478,6 +511,10 @@ function give_starter_loadout(player_entity)
         if inventory2 then
             ComponentSetValue2(inventory2, "mActiveItem", first_wand)
             ComponentSetValue2(inventory2, "mActualActiveItem", first_wand)
+            
+            -- Enable "enabled_in_hand" components for the active wand so it can fire
+            EntitySetComponentsWithTagEnabled(first_wand, "enabled_in_hand", true)
+            print("[Survival] Set first wand as active and enabled in_hand components")
         end
     end
 end
@@ -621,6 +658,12 @@ function module.on_world_update()
         -- Render UI if open
         base_storage.render_ui()
     end
+    
+    -- Holy Mountain upgrades: update and render
+    if holy_mountain_upgrades then
+        holy_mountain_upgrades.on_world_update()
+        holy_mountain_upgrades.render()
+    end
 end
 
 -- Returns true if an interaction was triggered
@@ -689,6 +732,19 @@ end)
 -- Allow kammi_house to register house placement
 util.add_cross_call("survival_house_placed", function(x, y)
     module.set_house_placed(x, y)
+end)
+
+-- Allow kammi_house to notify about base relocation
+util.add_cross_call("survival_base_relocated", function(new_x, new_y, old_x, old_y)
+    print("[Survival] Base relocated from " .. old_x .. "," .. old_y .. " to " .. new_x .. "," .. new_y)
+    
+    -- Update spawn point to new location
+    survival_state.spawn_point = { 
+        x = new_x + INTERIOR_OFFSET_X, 
+        y = new_y + INTERIOR_OFFSET_Y 
+    }
+    
+    print("[Survival] New spawn point: " .. survival_state.spawn_point.x .. ", " .. survival_state.spawn_point.y)
 end)
 
 -- Check if survival mode is active

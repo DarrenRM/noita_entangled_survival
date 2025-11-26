@@ -8,7 +8,7 @@
 - [x] **ewext.dll Build** - 32-bit build working, matches proxy
 - [x] **Lua System Structure** - `survival.lua` and sub-modules created
 - [x] **init.lua Integration** - Conditional loading of survival system
-- [x] **Entity XMLs** - Dropped backpack, storage chest, chest item definitions
+- [x] **Entity XMLs** - Dropped backpack entity definition
 - [x] **Development Environment** - Rust, CMake, 32-bit target configured
 - [x] **Kammi Entity** - Found correct path: `data/entities/items/pickup/safe_haven.xml`
 - [x] **Kammi Spawning** - Player spawns with Kammi item in inventory
@@ -18,15 +18,20 @@
 - [x] **Base Storage System** - Deposit/withdraw items, potions with material persistence
 - [x] **Death System** - 5-second delay, sprite alpha fade, respawn at base
 - [x] **Network Sync** - RPC for house placement, backpacks, storage sync
-- [x] **Persistence** - Save Kammi location across game sessions using Globals
+- [x] **Persistence** - Save Kammi location, storage, and backpacks across game sessions
 - [x] **Default Spawn** - Use game starting location (227, -85) if no Kammi placed
 - [x] **Starter Spells** - Base gets 3 random spells (80% tier 0, 20% tier 1) on first placement
 - [x] **Spell Tooltips** - Basic info (name, description, type, mana, uses)
 - [x] **Potion Handling** - Material type and amount preserved in storage
+- [x] **Base Upgrades UI** - 2x2 upgrade grid in base storage UI
+- [x] **Relocate Base Upgrade** - Purchase to get new Kammi for relocation
+- [x] **Holy Mountain Upgrades** - Castle statue spawns in Holy Mountains with upgrade shop
+- [x] **Late Joiner Sync** - Non-host players request full state from host on join
+- [x] **Wand Firing Fix** - Fixed `enabled_in_hand` tag issue after respawn
 
 ### 📋 Not Started
 - [ ] **Polish** - Better sprites, sounds, balance
-- [ ] **Placeable Storage Chests** - Optional future feature (code removed for now)
+- [ ] **More Upgrades** - Expand storage, healing aura, etc.
 
 ### Key Discoveries
 - **Kammi = safe_haven**: The Kammi item is `data/entities/items/pickup/safe_haven.xml` in game files
@@ -41,6 +46,11 @@
 - **Potion materials**: Use `GetMaterialInventoryMainMaterial()` and `AddMaterialInventoryMaterial()`
 - **Spell tiering**: `spawn_level` field in gun_actions.lua determines tier (0=Mines, 1=Coal Pits, etc.)
 - **Second Kammi**: If player finds another Kammi, it spawns as vanilla (not survival base)
+- **Host is authoritative**: All persistence done by host, late joiners sync from host
+- **GID for backpacks**: Global ID (peer_id + frame) used to track backpacks across clients
+- **Wand enabled_in_hand**: Must be enabled for active wand to fire; game manages this on weapon swap
+- **Holy Mountain detection**: Scan for `temple_statue_01` entities to find HM locations
+- **rock_box2d material**: Used by Holy Mountain props, has 30k HP
 
 ---
 
@@ -50,8 +60,54 @@ This document outlines the comprehensive plan for adding a "Survival Mode" to th
 
 1. **Kammi House** (called `safe_haven` in game files) - An indestructible base with physical doorways
 2. **Dropped Backpack System** - Drop items on death, respawn at base
-3. **Placeable Storage Chests** - Shared spell storage for teams
-4. **Launcher Integration** - Toggle survival mode in proxy settings
+3. **Base Storage** - Shared 6x6 inventory inside the house
+4. **Base Upgrades** - Purchasable upgrades (Relocate Base, etc.)
+5. **Holy Mountain Upgrades** - Upgrade shop statue in Holy Mountains
+6. **Launcher Integration** - Toggle survival mode in proxy settings
+
+---
+
+## Network Sync Architecture
+
+### Host Authority Model
+The **host is authoritative** for all persistent state:
+- Base storage items
+- Dropped backpack contents
+- House location
+
+### Sync Flow
+```
+Player Action (any client)
+    │
+    ▼
+Local State Update ──► RPC to all players
+    │                       │
+    ▼                       ▼
+If Host: Save to      Other clients:
+GlobalsSetValue()     Update local state
+```
+
+### Late Joiner Sync
+When a non-host player joins:
+1. `on_local_player_spawn()` is called
+2. Non-host calls `request_sync_from_host()` for storage and backpacks
+3. Host responds with `sync_full_storage()` and `dropped_backpack_created()` for each backpack
+
+### Persistence (Globals)
+| Key | Description |
+|-----|-------------|
+| `survival_house_placed` | "1" if house placed |
+| `survival_house_x` | House X coordinate |
+| `survival_house_y` | House Y coordinate |
+| `survival_base_storage` | Serialized item data (pipe/semicolon delimited) |
+| `survival_dropped_backpacks` | Serialized backpack data (tilde/### delimited) |
+| `survival_dropped_backpacks_next_gid` | Next GID counter |
+
+### Backpack Global ID (GID)
+Each dropped backpack has a unique GID: `{peer_id}_{frame_num}`
+- Used to identify backpacks across clients (entity IDs differ per client)
+- Stored in `VariableStorageComponent` on the entity
+- Used in RPCs for spell removal and backpack destruction
 
 ---
 
@@ -74,10 +130,31 @@ noita_entangled_worlds-master/
 │   └── files/
 │       ├── core/          # Core utilities (ctx, net, util, etc.)
 │       ├── system/        # Feature modules (damage, local_health, etc.)
-│       │   └── survival/  # NEW: Survival mode system (to be created)
+│       │   └── survival/  # Survival mode system
+│       │       ├── survival.lua           # Main coordinator
+│       │       ├── kammi_house.lua        # House placement, zones, relocation
+│       │       ├── dropped_backpack.lua   # Death backpack, spell UI
+│       │       ├── base_storage.lua       # Base inventory, deposit/withdraw
+│       │       ├── base_upgrades.lua      # Base upgrade definitions
+│       │       ├── holy_mountain_upgrades.lua  # HM statue shop
+│       │       ├── entities/              # XML entity definitions
+│       │       ├── scripts/               # Lua scripts for entities
+│       │       ├── biome_impl/            # PNG pixel scenes
+│       │       └── materials/             # Custom materials XML
 │       └── lib/           # Helper libraries
 └── ewext/                 # Native Rust extension for Noita
 ```
+
+### Survival Module Structure
+
+| Module | Purpose | Key Functions |
+|--------|---------|---------------|
+| `survival.lua` | Main coordinator | `on_late_init`, `on_local_player_spawn`, `on_world_update`, `handle_player_death`, `respawn_player` |
+| `kammi_house.lua` | House system | `give_to_player`, `register_house`, `relocate_base`, `check_proximity_and_prompt` |
+| `dropped_backpack.lua` | Death backpacks | `create_at_death`, `open`, `take_spell`, `take_all`, persistence |
+| `base_storage.lua` | Base inventory | `check_for_deposits`, `take_item`, `generate_starter_spells`, persistence |
+| `base_upgrades.lua` | Base upgrades | `purchase`, `execute_upgrade`, `render_upgrades_grid` |
+| `holy_mountain_upgrades.lua` | HM shop | `scan_and_spawn_upgrade_statues`, `check_interaction`, `render_upgrade_ui` |
 
 ### Settings Flow
 

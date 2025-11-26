@@ -1,0 +1,8 @@
+lets add to the todo list:
+respawning should restore your health to max (write this down but its on pause for now)
+
+pull code from dead isnt dead so that the respawn location of a player who has not placed a base is at the last holy mountain they visited
+
+cape still hangs in the air on death
+after respawning you have to change the selected quick bar to get everything to reset properly
+make sure we only made changes to the survival version

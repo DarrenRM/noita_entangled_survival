@@ -18,7 +18,74 @@ local base_upgrades = nil
 local storage_state = {
     items = {},  -- Array of {action_id, ui_sprite, item_type, filename}
     max_items = 36,  -- 6x6 grid
+    loaded_from_persistence = false,  -- Track if we loaded from Globals
 }
+
+-- JSON-like serialization for persistence (simple format for Globals)
+local function serialize_storage_for_persistence()
+    local parts = {}
+    for i, item in ipairs(storage_state.items) do
+        -- Format: item_type|action_id|ui_sprite|item_name|filename|material|material_amount
+        local item_str = (item.item_type or "") .. "|" ..
+                        (item.action_id or "") .. "|" ..
+                        (item.ui_sprite or "") .. "|" ..
+                        (item.item_name or "") .. "|" ..
+                        (item.filename or "") .. "|" ..
+                        (item.material or "") .. "|" ..
+                        tostring(item.material_amount or 0)
+        table.insert(parts, item_str)
+    end
+    return table.concat(parts, ";")
+end
+
+local function deserialize_storage_from_persistence(data_str)
+    local items = {}
+    if not data_str or data_str == "" then
+        return items
+    end
+    
+    for item_str in string.gmatch(data_str, "[^;]+") do
+        local parts = {}
+        for part in string.gmatch(item_str, "[^|]*") do
+            table.insert(parts, part)
+        end
+        
+        if #parts >= 7 then
+            local item = {
+                item_type = parts[1] ~= "" and parts[1] or nil,
+                action_id = parts[2] ~= "" and parts[2] or nil,
+                ui_sprite = parts[3] ~= "" and parts[3] or nil,
+                item_name = parts[4] ~= "" and parts[4] or nil,
+                filename = parts[5] ~= "" and parts[5] or nil,
+                material = parts[6] ~= "" and parts[6] or nil,
+                material_amount = tonumber(parts[7]) or 0,
+            }
+            table.insert(items, item)
+        end
+    end
+    
+    return items
+end
+
+-- Save storage to Globals (for persistence across save/reload)
+local function save_storage_to_globals()
+    local data_str = serialize_storage_for_persistence()
+    GlobalsSetValue("survival_base_storage", data_str)
+    GlobalsSetValue("survival_base_storage_count", tostring(#storage_state.items))
+    print("[Survival] Saved " .. #storage_state.items .. " items to persistence")
+end
+
+-- Load storage from Globals
+local function load_storage_from_globals()
+    local data_str = GlobalsGetValue("survival_base_storage", "")
+    if data_str ~= "" then
+        storage_state.items = deserialize_storage_from_persistence(data_str)
+        storage_state.loaded_from_persistence = true
+        print("[Survival] Loaded " .. #storage_state.items .. " items from persistence")
+        return true
+    end
+    return false
+end
 
 -- UI state
 local ui_open = false
@@ -40,6 +107,38 @@ end
 
 function base_storage.set_base_upgrades(bu)
     base_upgrades = bu
+end
+
+-- Initialize storage (load from persistence or request sync)
+function base_storage.initialize()
+    if ctx.is_host then
+        -- Host loads from persistence
+        if load_storage_from_globals() then
+            print("[Survival] Host loaded storage from persistence")
+        else
+            print("[Survival] Host has no persisted storage (new game)")
+        end
+    else
+        -- Non-host requests sync from host after a short delay
+        -- (to ensure host is ready)
+        print("[Survival] Non-host will request storage sync")
+    end
+end
+
+-- Called by non-host players to request sync (should be called after a delay)
+function base_storage.request_sync_from_host()
+    if not ctx.is_host then
+        print("[Survival] Requesting storage sync from host...")
+        rpc.request_storage_sync()
+    end
+end
+
+-- Broadcast full storage to all players (called by host after changes)
+function base_storage.broadcast_full_sync()
+    if ctx.is_host then
+        rpc.sync_full_storage(storage_state.items)
+        save_storage_to_globals()
+    end
 end
 
 -- Build spell lookup table (same approach as EZWand.lua)
@@ -182,8 +281,13 @@ end
 -- Called when house is first placed (by kammi_house module)
 function base_storage.on_house_placed()
     -- Only generate starter spells if storage is empty (first time setup)
-    if #storage_state.items == 0 then
-        base_storage.generate_starter_spells(3)
+    -- and only on host (host is authoritative for storage)
+    if ctx.is_host and #storage_state.items == 0 then
+        local added = base_storage.generate_starter_spells(3)
+        if added and added > 0 then
+            -- Broadcast to all players and save to persistence
+            base_storage.broadcast_full_sync()
+        end
     end
 end
 
@@ -393,6 +497,11 @@ function base_storage.try_deposit_item(entity_id, house_pos, zones, item_type)
     
     -- Sync to other players
     rpc.item_deposited(item_data)
+    
+    -- Host saves to persistence
+    if ctx.is_host then
+        save_storage_to_globals()
+    end
     
     return true
 end
@@ -634,6 +743,11 @@ function base_storage.take_item(slot_index)
         table.remove(storage_state.items, slot_index)
         rpc.item_withdrawn(slot_index)
         
+        -- Host saves to persistence
+        if ctx.is_host then
+            save_storage_to_globals()
+        end
+        
         local display_name = item_data.item_name or "Item"
         if item_data.material and item_data.material ~= "" then
             local mat_name = GameTextGetTranslatedOrNot("$mat_" .. item_data.material)
@@ -679,6 +793,11 @@ function base_storage.take_item(slot_index)
         -- Remove from storage and sync
         table.remove(storage_state.items, slot_index)
         rpc.item_withdrawn(slot_index)
+        
+        -- Host saves to persistence
+        if ctx.is_host then
+            save_storage_to_globals()
+        end
         
         local display_name = item_data.action_id or "Spell"
         GamePrint("Withdrew: " .. display_name)
@@ -973,8 +1092,9 @@ function base_storage.render_ui()
                     hovered_upgrade = upgrade
                 end
             else
-                -- Empty upgrade slot (locked/future)
-                GuiImage(gui, widget_id, sx, sy, "data/ui_gfx/inventory/inventory_box.png", 0.5, 0.5, 0.5)
+                -- Empty upgrade slot (locked/future) - dimmed appearance
+                GuiZSetForNextWidget(gui, 10)
+                GuiImage(gui, widget_id, sx, sy, "data/ui_gfx/inventory/inventory_box.png", 0.3, 1, 1)
             end
         end
     end
@@ -1148,7 +1268,7 @@ function base_storage.render_ui()
     end
     
     -- Footer
-    local footer_y = grid_y + grid_h + 5
+    local footer_y = inv_grid_y + inventory_grid_h + 5
     
     -- Help text
     GuiZSetForNextWidget(gui, -101)
@@ -1172,6 +1292,11 @@ function rpc.item_deposited(item_data)
         if #storage_state.items < storage_state.max_items then
             table.insert(storage_state.items, item_data)
             GamePrint("Item deposited to base storage")
+            
+            -- Host saves to persistence
+            if ctx.is_host then
+                save_storage_to_globals()
+            end
         end
     end
 end
@@ -1183,17 +1308,32 @@ function rpc.item_withdrawn(slot_index)
         -- Another player withdrew an item
         if slot_index >= 1 and slot_index <= #storage_state.items then
             table.remove(storage_state.items, slot_index)
+            
+            -- Host saves to persistence
+            if ctx.is_host then
+                save_storage_to_globals()
+            end
         end
     end
 end
 
+-- Full storage sync (used on join and after starter spell generation)
 rpc.opts_reliable()
-rpc.opts_everywhere()
-function rpc.sync_storage(items_data)
-    if ctx.rpc_peer_id ~= ctx.my_id then
-        -- Sync full storage state from host
+function rpc.sync_full_storage(items_data)
+    -- Accept sync from host
+    if ctx.rpc_peer_id == ctx.host_id then
         storage_state.items = items_data or {}
-        print("[Survival] Base storage synced: " .. #storage_state.items .. " items")
+        print("[Survival] Base storage synced from host: " .. #storage_state.items .. " items")
+    end
+end
+
+-- Request sync from host (called by non-host players on join)
+rpc.opts_reliable()
+function rpc.request_storage_sync()
+    -- Only host responds to sync requests
+    if ctx.is_host then
+        print("[Survival] Storage sync requested by peer " .. tostring(ctx.rpc_peer_id))
+        rpc.sync_full_storage(storage_state.items)
     end
 end
 
