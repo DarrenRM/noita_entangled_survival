@@ -4,13 +4,13 @@
 <plist version="1.0">
 <dict>
     <key>CFBundleName</key>
-    <string>noita-proxy</string>
+    <string>noita-survival</string>
 
     <key>CFBundleDisplayName</key>
-    <string>noita proxy</string>
+    <string>Noita Survival Proxy</string>
 
     <key>CFBundleIdentifier</key>
-    <string>com.intquant.entangled</string>
+    <string>com.darrenrm.entangled_survival</string>
 
     <key>CFBundleVersion</key>
     <string>1.5.5</string>
@@ -19,7 +19,7 @@
     <string>1.5.5</string>
 
     <key>CFBundleExecutable</key>
-    <string>noita-proxy</string>
+    <string>noita_survival</string>
 
     <key>CFBundlePackageType</key>
     <string>APPL</string>

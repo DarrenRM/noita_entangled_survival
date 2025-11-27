@@ -28,7 +28,7 @@ local perk_fns = dofile_once("mods/quant.ew/files/core/perk_fns.lua")
 
 local version = ModDoesFileExist("mods/quant.ew/files/version.lua") and dofile_once("mods/quant.ew/files/version.lua")
     or "unknown (dev build)"
-print("Noita EW version: " .. version)
+print("Noita Entangled Survival version: " .. version)
 
 dofile_once("data/scripts/lib/coroutines.lua")
 

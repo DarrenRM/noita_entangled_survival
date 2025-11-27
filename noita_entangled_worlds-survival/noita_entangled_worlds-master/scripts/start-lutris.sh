@@ -18,7 +18,7 @@ ID=$(lutris --list-games 2>&1 | grep Noita | awk -F'|' '{ if (length($1) >= 2) p
 echo "Noita Lutris instance found with ID: $ID"
 echo "Starting proxy..."
 
-chmod +x noita_proxy.x86_64
+chmod +x noita_survival.x86_64
 
-LUTRIS_SKIP_INIT=1 ./noita_proxy.x86_64 --exe-path "/home/$USER/Games/gog/noita/drive_c/GOG Games/Noita/noita.exe" --launch-cmd "lutris lutris:rungameid/$ID"
+LUTRIS_SKIP_INIT=1 ./noita_survival.x86_64 --exe-path "/home/$USER/Games/gog/noita/drive_c/GOG Games/Noita/noita.exe" --launch-cmd "lutris lutris:rungameid/$ID"
 

@@ -1,8 +1,25 @@
-## Noita Entangled Worlds - Play Noita not alone
+## Noita Entangled Survival - A Fork with Survival Elements
 
-[<img src="https://img.shields.io/liberapay/patrons/bgkillas.svg?logo=liberapay">](https://liberapay.com/bgkillas/) for one of the 2 devs, the other dev does not have the means for donations due to his residence
+**⚠️ IMPORTANT DISCLAIMER ⚠️**
 
-Noita Entangled Worlds is an online true coop multiplayer mod.
+This is a **fork** of [Noita Entangled Worlds](https://github.com/IntQuant/noita_entangled_worlds) that adds basic survival game elements. 
+
+**This is a vibe-coded project built as a test for playing with friends.** It is:
+- **Buggy** - Expect crashes, glitches, and unexpected behavior
+- **Not meant for release** - This is experimental code
+- **Not intended for wider use** - Use at your own risk
+
+If you're looking for a stable multiplayer experience, please use the original [Noita Entangled Worlds](https://github.com/IntQuant/noita_entangled_worlds) project instead.
+
+---
+
+### What's Different?
+
+This fork adds basic survival game mechanics on top of the original Entangled Worlds multiplayer mod. The core multiplayer functionality remains the same, but with additional survival-focused features.
+
+### Original Project Credits
+
+The original Noita Entangled Worlds is an online true coop multiplayer mod created by IntQuant and contributors. This fork is based on their excellent work.
 
 What is synced as of now:
  - Players, their positions, health, perks and inventories
@@ -14,13 +31,11 @@ What is synced as of now:
  - Fungal shifts
  - Polymorphing
 
-There is a video by nichelessone that showcases a recent version: https://www.youtube.com/watch?v=mMP-93-RTs0
-
-Discord server: [https://discord.gg/uAK7utvVWN](https://discord.gg/uAK7utvVWN)
+**Note:** For support, bug reports, or questions about the original Entangled Worlds mod, please visit the [original project's Discord](https://discord.gg/uAK7utvVWN) or [GitHub repository](https://github.com/IntQuant/noita_entangled_worlds).
 
 ## Installation (provided by @stefnotch)
 
-Go to [releases](https://github.com/IntQuant/noita_entangled_worlds/releases) and download the latest `noita-proxy-win.zip` or `noita-proxy-linux.zip`, depending on your OS.
+Go to [releases](https://github.com/DarrenRM/noita_entangled_survival/releases) and download the latest `noita-proxy-win.zip` or `noita-proxy-linux.zip`, depending on your OS.
 
 Unpack it, and launch the proxy. Proxy is able to download and install the mod automatically.
 
@@ -28,9 +43,9 @@ Unpack it, and launch the proxy. Proxy is able to download and install the mod a
 
 Then, start Noita, and enable the mod.
 1. In the "Mods" menu, enable unsafe mods.
-2. Then, enable the "Quant's Entangled Worlds" mod.
+2. Then, enable the "Quant's Entangled Worlds" mod (this fork uses the same mod name as the original).
 
-![image](https://github.com/IntQuant/noita_entangled_worlds/assets/10220080/3a45f0ad-2ef1-4896-805c-1c1266e039c4)
+![image](https://github.com/DarrenRM/noita_entangled_survival/assets/10220080/3a45f0ad-2ef1-4896-805c-1c1266e039c4)
 
 Now you're ready to start a server and have fun!
 
@@ -40,9 +55,9 @@ Now you're ready to start a server and have fun!
    1. Set the Engine to "WS12WineKegworks10.0-battle.net"
    2. Set the Operating System to "Windows 11". 
 2. After confirming that the game launch, open the folder where the game is installed and navigate to where the `noita.exe` is located (usually in "/Users/{User}/Applications/Noita.app/Contents/SharedSupport/prefix/drive_c/GOG Games/Noita") and add a shortcut to it in the sidebar of the Finder. 
-3. Go to [releases](https://github.com/IntQuant/noita_entangled_worlds/releases), download the latest `noita-proxy-macos.zip`.
+3. Go to [releases](https://github.com/DarrenRM/noita_entangled_survival/releases), download the latest `noita-proxy-macos.zip`.
 4. Unpack it and launch the proxy, it will ask to give the path to the `noita.exe` (that we save a shortcut to!). Once the path is given, the proxy will be able to download and install the mod automatically.
-5. Close the proxy, then launch it again via a terminal with the following command: `~/Applications/noita-proxy-macos/noita_proxy --launch-cmd '"/Users/{User}/Applications/Noita.app/Contents/MacOS/wineskinlauncher" --run "C:\GOG Games\Noita\noita.exe"'`
+5. Close the proxy, then launch it again via a terminal with the following command: `~/Applications/noita-proxy-macos/noita_survival --launch-cmd '"/Users/{User}/Applications/Noita.app/Contents/MacOS/wineskinlauncher" --run "C:\GOG Games\Noita\noita.exe"'`
 6. Then you can enjoy the mod as usual, by enabling it in the "Mods" menu of Noita.
 
 Note: The proxy must be launched via terminal with the command above every time you want to play multiplayer.
@@ -95,21 +110,32 @@ There are 11 global perks:
 
 ## CLI connect
 
-You can also connect via cli, just run `noita_proxy --lobby [steam_code/ip and port]`
+You can also connect via cli, just run `noita_survival --lobby [steam_code/ip and port]`
 
 
 ## CLI host
 
-You can also host via cli, just run `noita_proxy --host [steam/port]`, "--host steam" will host a steam game and "--host 5123" or any port will host via ip at that port
+You can also host via cli, just run `noita_survival --host [steam/port]`, "--host steam" will host a steam game and "--host 5123" or any port will host via ip at that port
 
 ## Connecting via steam without steam version of game
 
 There is a "Allow using steam networking even if you don't have the game on steam" checkbox in top left on main screen of proxy.
 
-## Thanks
+## Credits & Thanks
 
-Special thanks to:
- - Contributors.
- - @EvaisaDev for allowing to use code from Noita Arena mod.
- - @dextercd for NoitaPatcher.
- - Creators of other libraries used in this project.
+This fork is based on the excellent work of:
+
+**Original Noita Entangled Worlds Project:**
+ - IntQuant and all contributors to the original project
+ - @EvaisaDev for allowing to use code from Noita Arena mod
+ - @dextercd for NoitaPatcher
+ - Creators of other libraries used in this project
+
+**This Fork:**
+ - Built as an experimental test project for playing with friends
+ - Adds survival game elements on top of the original multiplayer mod
+ - Not affiliated with or endorsed by the original Entangled Worlds project
+
+---
+
+**Remember:** This is experimental, buggy code. Use at your own risk!

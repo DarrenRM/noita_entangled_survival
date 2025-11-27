@@ -57,7 +57,7 @@ rustPlatform.buildRustPackage (finalAttrs:
     '';
 
     postFixup = ''
-      patchelf $out/bin/noita-proxy \
+      patchelf $out/bin/noita-survival \
         --set-rpath ${lib.makeLibraryPath buildInputs}
     '';
 
@@ -70,11 +70,11 @@ rustPlatform.buildRustPackage (finalAttrs:
 
     desktopItems = [
       (makeDesktopItem {
-        name = "noita-proxy";
-        desktopName = "Noita Entangled Worlds";
+        name = "noita-survival";
+        desktopName = "Noita Entangled Survival";
         comment = meta.description;
-        exec = "noita-proxy";
-        icon = "noita-proxy";
+        exec = "noita-survival";
+        icon = "noita-survival";
         categories = [ "Game" "Utility" ];
         keywords = [ "noita" "proxy" "server" "steam" "game" ];
         terminal = false;
@@ -84,12 +84,12 @@ rustPlatform.buildRustPackage (finalAttrs:
 
     meta = {
       inherit (manifest.package) description;
-      homepage = "https://github.com/IntQuant/noita_entangled_worlds";
+      homepage = "https://github.com/DarrenRM/noita_entangled_survival";
       changelog =
-        "https://github.com/IntQuant/noita_entangled_worlds/releases/tag/v${version}";
+        "https://github.com/DarrenRM/noita_entangled_survival/releases/tag/v${version}";
       license = with lib.licenses; [ mit asl20 ];
       platforms = [ "x86_64-linux" ];
       maintainers = with lib.maintainers; [ spikespaz ];
-      mainProgram = "noita-proxy";
+      mainProgram = "noita-survival";
     };
   })

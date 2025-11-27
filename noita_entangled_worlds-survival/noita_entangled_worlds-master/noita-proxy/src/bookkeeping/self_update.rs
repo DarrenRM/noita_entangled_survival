@@ -66,7 +66,7 @@ impl SelfUpdateManager {
 
     pub fn display_version(&mut self, ui: &mut Ui) {
         ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-            ui.label(concat!("Noita Proxy v", env!("CARGO_PKG_VERSION"),));
+            ui.label(concat!("Noita Survival Proxy v", env!("CARGO_PKG_VERSION"),));
             match self.latest_check.ready() {
                 Some(&Some(VersionCheckResult {
                     newest: _,
@@ -170,11 +170,11 @@ fn proxy_asset_name() -> &'static str {
 
 fn proxy_bin_name() -> &'static str {
     if cfg!(target_os = "windows") {
-        "noita_proxy.exe"
+        "noita_survival.exe"
     } else if cfg!(target_os = "macos") {
-        "noita_proxy"
+        "noita_survival"
     } else {
-        "noita_proxy.x86_64"
+        "noita_survival.x86_64"
     }
 }
 
