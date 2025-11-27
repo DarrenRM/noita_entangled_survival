@@ -119,6 +119,40 @@ local DEFAULT_SPAWN_X = 227
 local DEFAULT_SPAWN_Y = -85
 
 -- ============================================================================
+-- UTILITY FUNCTIONS
+-- ============================================================================
+
+-- Clear all stains and status effects from an entity and its children
+local function clear_all_stains(entity)
+    if not entity or not EntityGetIsAlive(entity) then return end
+    
+    -- Clear stains on this entity using status_effects list
+    if status_effects then
+        local effect_data = EntityGetFirstComponentIncludingDisabled(entity, "StatusEffectDataComponent")
+        if effect_data then
+            for _, effect in pairs(status_effects) do
+                EntityRemoveStainStatusEffect(entity, effect.id)
+                EntityRemoveIngestionStatusEffect(entity, effect.id)
+            end
+        end
+    end
+    
+    -- Also clear the visual stain data directly by toggling the component
+    local stain_comp = EntityGetFirstComponentIncludingDisabled(entity, "SpriteStainsComponent")
+    if stain_comp then
+        -- Reset stain state by disabling and re-enabling the component
+        EntitySetComponentIsEnabled(entity, stain_comp, false)
+        EntitySetComponentIsEnabled(entity, stain_comp, true)
+    end
+    
+    -- Recursively clear on children (cape, arm, etc.)
+    local children = EntityGetAllChildren(entity) or {}
+    for _, child in ipairs(children) do
+        clear_all_stains(child)
+    end
+end
+
+-- ============================================================================
 -- INITIALIZATION
 -- ============================================================================
 
@@ -290,10 +324,11 @@ function module.handle_player_death(player_entity)
     local my_name = ctx.my_player.name or "Player"
     rpc.player_downed(ctx.my_id, x, y, my_name)
     
-    -- Spawn ragdoll for visual feedback
-    LoadRagdoll("mods/quant.ew/files/system/player/tmp/" .. ctx.my_id .. "_ragdoll.txt", x, y)
+    -- DON'T spawn ragdoll yet - only on self-respawn (not when revived)
+    -- DON'T hide player - they stay visible but uncontrollable
+    -- DON'T freeze position - let physics handle the fall
     
-    -- === SIMPLE DEATH HANDLING (like Dead Isn't Dead) ===
+    -- === DOWNED STATE HANDLING ===
     
     -- 1. Play death sound (game over sound)
     GamePlaySound("data/audio/Desktop/event_cues.bank", "event_cues/game_over/create", x, y)
@@ -310,17 +345,91 @@ function module.handle_player_death(player_entity)
         ComponentSetValue2(damage_model, "ui_report_damage", false)
     end
     
-    -- 3. Disable controls so player can't move or use wands
+    -- 3. Clear all control inputs (but DON'T disable the component - that breaks InputIsKeyDown)
+    -- We'll clear inputs every frame in on_world_update instead
     local controls = EntityGetFirstComponentIncludingDisabled(player_entity, "ControlsComponent")
     if controls then
-        ComponentSetValue2(controls, "enabled", false)
+        -- DON'T disable the component: ComponentSetValue2(controls, "enabled", false)
+        -- Just clear the initial inputs - we'll keep clearing them every frame
+        ComponentSetValue2(controls, "mButtonDownFire", false)
+        ComponentSetValue2(controls, "mButtonDownFire2", false)
+        ComponentSetValue2(controls, "mButtonFrameFire", 0)
+        ComponentSetValue2(controls, "mButtonFrameFire2", 0)
+        ComponentSetValue2(controls, "mButtonDownLeft", false)
+        ComponentSetValue2(controls, "mButtonDownRight", false)
+        ComponentSetValue2(controls, "mButtonDownUp", false)
+        ComponentSetValue2(controls, "mButtonDownDown", false)
+        ComponentSetValue2(controls, "mButtonDownJump", false)
+        ComponentSetValue2(controls, "mButtonDownFly", false)
+        ComponentSetValue2(controls, "mButtonDownKick", false)
+        ComponentSetValue2(controls, "mButtonDownEat", false)
+        ComponentSetValue2(controls, "mButtonDownThrow", false)
+        ComponentSetValue2(controls, "mButtonDownRightClick", false)
     end
     
-    -- 3b. Clear active item so held items (potions etc) don't stick to player
+    -- 3b. Store the active item BEFORE clearing it (so we know what to show)
     local inventory2 = EntityGetFirstComponentIncludingDisabled(player_entity, "Inventory2Component")
+    local active_item_entity = nil
     if inventory2 then
+        active_item_entity = ComponentGetValue2(inventory2, "mActiveItem")
+        if active_item_entity == 0 then active_item_entity = nil end
+        -- Store for later reference
+        death_state.active_item_when_died = active_item_entity
+        -- Clear active item so it doesn't stick to player's hand position
         ComponentSetValue2(inventory2, "mActiveItem", 0)
         ComponentSetValue2(inventory2, "mActualActiveItem", 0)
+    end
+    
+    -- 3b2. Disable InventoryGuiComponent to prevent hotkey item switching
+    local inv_gui = EntityGetFirstComponentIncludingDisabled(player_entity, "InventoryGuiComponent")
+    if inv_gui then
+        EntitySetComponentIsEnabled(player_entity, inv_gui, false)
+    end
+    
+    -- 3b3. Disable all wands' AbilityComponent to prevent firing
+    -- AND hide all item sprites EXCEPT the one that was active when dying
+    local children = EntityGetAllChildren(player_entity) or {}
+    
+    for _, child in ipairs(children) do
+        if EntityGetName(child) == "inventory_quick" then
+            local items = EntityGetAllChildren(child) or {}
+            for _, item in ipairs(items) do
+                -- Disable ability to prevent firing (always)
+                local ability = EntityGetFirstComponentIncludingDisabled(item, "AbilityComponent")
+                if ability then
+                    EntitySetComponentIsEnabled(item, ability, false)
+                end
+                
+                -- Hide all item sprites except the one that was active
+                if item ~= active_item_entity then
+                    -- Hide this item's sprites using tags
+                    EntitySetComponentsWithTagEnabled(item, "enabled_in_hand", false)
+                    EntitySetComponentsWithTagEnabled(item, "enabled_in_world", false)
+                    EntitySetComponentsWithTagEnabled(item, "enabled_in_inventory", false)
+                    
+                    -- Also disable ANY SpriteComponent on the item
+                    local sprites = EntityGetComponentIncludingDisabled(item, "SpriteComponent") or {}
+                    for _, sprite in ipairs(sprites) do
+                        EntitySetComponentIsEnabled(item, sprite, false)
+                    end
+                    
+                    -- AND recursively disable SpriteComponents on children of the item (e.g. wand parts)
+                    local item_children = EntityGetAllChildren(item) or {}
+                    for _, item_child in ipairs(item_children) do
+                        local child_sprites = EntityGetComponentIncludingDisabled(item_child, "SpriteComponent") or {}
+                        for _, sprite in ipairs(child_sprites) do
+                            EntitySetComponentIsEnabled(item_child, sprite, false)
+                        end
+                    end
+                else
+                     -- For the ACTIVE item, ensure it is visible in hand but NOT in inventory/world
+                     EntitySetComponentsWithTagEnabled(item, "enabled_in_hand", true)
+                     EntitySetComponentsWithTagEnabled(item, "enabled_in_world", false)
+                     EntitySetComponentsWithTagEnabled(item, "enabled_in_inventory", false)
+                end
+            end
+            break
+        end
     end
     
     -- 3c. Disable GenomeDataComponent so enemies don't target the player
@@ -350,74 +459,39 @@ function module.handle_player_death(player_entity)
         print("[Survival] Added polymorph immunity effect")
     end
     
-    -- 3f. Clear all stain effects (blood, slime, etc.) - including on children (cape)
-    local function clear_all_stains(entity)
-        if not entity or not EntityGetIsAlive(entity) then return end
-        
-        -- Clear stains on this entity
-        if status_effects then
-            local effect_data = EntityGetFirstComponentIncludingDisabled(entity, "StatusEffectDataComponent")
-            if effect_data then
-                for _, effect in pairs(status_effects) do
-                    EntityRemoveStainStatusEffect(entity, effect.id)
-                    EntityRemoveIngestionStatusEffect(entity, effect.id)
-                end
-            end
-        end
-        
-        -- Also clear the visual stain data directly
-        local stain_comp = EntityGetFirstComponentIncludingDisabled(entity, "SpriteStainsComponent")
-        if stain_comp then
-            -- Reset stain state by disabling and re-enabling the component
-            EntitySetComponentIsEnabled(entity, stain_comp, false)
-            EntitySetComponentIsEnabled(entity, stain_comp, true)
-        end
-        
-        -- Recursively clear on children (cape, etc.)
-        local children = EntityGetAllChildren(entity) or {}
-        for _, child in ipairs(children) do
-            clear_all_stains(child)
-        end
+    -- 4. Clear all stains/status effects on death (blood, poison, fire, etc.)
+    clear_all_stains(player_entity)
+    
+    -- Clear fire state
+    if damage_model then
+        ComponentSetValue2(damage_model, "mFireProbability", 0)
+        ComponentSetValue2(damage_model, "mFireFramesLeft", 0)
+        ComponentSetValue2(damage_model, "air_in_lungs", ComponentGetValue2(damage_model, "air_in_lungs_max"))
     end
     
-    clear_all_stains(player_entity)
-    print("[Survival] Cleared stain effects on player and children")
+    -- 5. Rotate player 90 degrees clockwise to look "fallen"
+    -- Store original rotation so we can reset it
+    death_state.original_rotation = 0  -- Default rotation is 0
+    local rotation_rad = math.pi / 2  -- 90 degrees in radians
+    EntitySetTransform(player_entity, x, y, rotation_rad, 1, 1)
+    print("[Survival] Rotated player 90 degrees for downed state")
     
-    -- 4. Kill the cape during death - we'll recreate it on respawn
-    -- The cape is a child entity named "cape" with VerletPhysicsComponent
+    -- 6. Hide the arm sprite (it looks weird rotated)
     local children = EntityGetAllChildren(player_entity) or {}
     for _, child in ipairs(children) do
-        if EntityGetName(child) == "cape" then
-            EntityKill(child)
-            print("[Survival] Killed cape entity")
-            break
+        if EntityGetName(child) == "arm_r" or EntityHasTag(child, "player_arm_r") then
+            local arm_sprites = EntityGetComponentIncludingDisabled(child, "SpriteComponent") or {}
+            for _, sprite in ipairs(arm_sprites) do
+                EntitySetComponentIsEnabled(child, sprite, false)
+            end
+            death_state.arm_entity = child
         end
     end
     
-    -- 5. COMPLETELY hide player during death countdown (alpha = 0)
-    local function hide_player_visuals(entity)
-        if not entity or not EntityGetIsAlive(entity) then return end
-        
-        -- Set alpha to 0 (completely invisible) on this entity's sprites
-        local sprites = EntityGetComponentIncludingDisabled(entity, "SpriteComponent") or {}
-        for _, sprite in ipairs(sprites) do
-            ComponentSetValue2(sprite, "alpha", 0.0)
-        end
-        
-        -- Recursively process all children
-        local children = EntityGetAllChildren(entity) or {}
-        for _, child in ipairs(children) do
-            hide_player_visuals(child)
-        end
-    end
+    -- Player stays visible and physics continues - they'll fall and land naturally
+    -- No position freezing, no hiding, no ragdoll (yet)
     
-    hide_player_visuals(player_entity)
-    print("[Survival] Hid player visuals completely (alpha=0)")
-    
-    -- 5. Keep player at death location during countdown
-    EntitySetTransform(player_entity, x, y)
-    
-    print("[Survival] Entered death state - waiting for respawn or revival")
+    print("[Survival] Entered downed state - waiting for respawn or revival")
     GamePrint("You are down! Hold E to respawn, or wait for revival...")
     
     return true  -- We handled the death
@@ -429,40 +503,16 @@ function module.respawn_player()
         return
     end
     
-    print("[Survival] Respawning player...")
+    print("[Survival] Respawning player at base...")
     
-    -- Helper function to restore visuals (sprites)
-    local function restore_player_visuals(entity)
-        if not entity or not EntityGetIsAlive(entity) then return end
-        
-        -- Restore alpha on sprites
-        local sprites = EntityGetComponentIncludingDisabled(entity, "SpriteComponent") or {}
-        for _, sprite in ipairs(sprites) do
-            ComponentSetValue2(sprite, "alpha", 1.0)
-        end
-        
-        -- Recursively process all children
-        local children = EntityGetAllChildren(entity) or {}
-        for _, child in ipairs(children) do
-            restore_player_visuals(child)
-        end
+    -- Spawn ragdoll at current position (where player fell) for visual feedback
+    local current_x, current_y = EntityGetTransform(player_entity)
+    if current_x and current_y then
+        LoadRagdoll("mods/quant.ew/files/system/player/tmp/" .. ctx.my_id .. "_ragdoll.txt", current_x, current_y)
     end
     
-    -- Recreate the cape (we killed it during death)
-    -- Use the same cape file that player_sync.lua uses
-    local x, y = EntityGetTransform(player_entity)
-    local cape_file = "mods/quant.ew/files/system/player/tmp/" .. ctx.my_id .. "_cape.xml"
-    local new_cape = EntityLoad(cape_file, x, y)
-    if new_cape and new_cape ~= 0 then
-        EntityAddChild(player_entity, new_cape)
-        print("[Survival] Recreated cape entity")
-    end
-    
-    -- 1. Re-enable controls
-    local controls = EntityGetFirstComponentIncludingDisabled(player_entity, "ControlsComponent")
-    if controls then
-        ComponentSetValue2(controls, "enabled", true)
-    end
+    -- 1. Controls are already enabled (we don't disable the component anymore)
+    -- The downed state just clears inputs every frame, which stops when is_dead becomes false
     
     -- 1b. Re-enable GenomeDataComponent so enemies can target player again
     local genome_comps = EntityGetComponentIncludingDisabled(player_entity, "GenomeDataComponent") or {}
@@ -495,8 +545,45 @@ function module.respawn_player()
     -- 1e. Re-enable quick inventory items (potions, Kammi, etc.)
     enable_quick_inventory_items(player_entity)
     
-    -- 2. Teleport to spawn point
-    EntitySetTransform(player_entity, survival_state.spawn_point.x, survival_state.spawn_point.y)
+    -- 1f. Re-enable InventoryGuiComponent (was disabled to prevent hotkey switching)
+    local inv_gui = EntityGetFirstComponentIncludingDisabled(player_entity, "InventoryGuiComponent")
+    if inv_gui then
+        EntitySetComponentIsEnabled(player_entity, inv_gui, true)
+    end
+    
+    -- 1g. Re-enable all wands' AbilityComponent and restore item sprites
+    local children = EntityGetAllChildren(player_entity) or {}
+    for _, child in ipairs(children) do
+        if EntityGetName(child) == "inventory_quick" then
+            local items = EntityGetAllChildren(child) or {}
+            for _, item in ipairs(items) do
+                -- Re-enable ability
+                local ability = EntityGetFirstComponentIncludingDisabled(item, "AbilityComponent")
+                if ability then
+                    EntitySetComponentIsEnabled(item, ability, true)
+                end
+                -- Restore item sprites (set to inventory mode)
+                EntitySetComponentsWithTagEnabled(item, "enabled_in_hand", false)
+                EntitySetComponentsWithTagEnabled(item, "enabled_in_world", false)
+                EntitySetComponentsWithTagEnabled(item, "enabled_in_inventory", true)
+                -- Re-enable any directly disabled SpriteComponents
+                local sprites = EntityGetComponentIncludingDisabled(item, "SpriteComponent") or {}
+                for _, sprite in ipairs(sprites) do
+                    EntitySetComponentIsEnabled(item, sprite, true)
+                end
+            end
+        end
+        -- Re-enable arm sprite that was hidden during downed state
+        if EntityGetName(child) == "arm_r" or EntityHasTag(child, "player_arm_r") then
+            local arm_sprites = EntityGetComponentIncludingDisabled(child, "SpriteComponent") or {}
+            for _, sprite in ipairs(arm_sprites) do
+                EntitySetComponentIsEnabled(child, sprite, true)
+            end
+        end
+    end
+    
+    -- 2. Teleport to spawn point AND reset rotation to 0 (was rotated 90 degrees when downed)
+    EntitySetTransform(player_entity, survival_state.spawn_point.x, survival_state.spawn_point.y, 0, 1, 1)
     
     -- 3. Reset velocity
     local char_comp = EntityGetFirstComponentIncludingDisabled(player_entity, "CharacterDataComponent")
@@ -562,11 +649,7 @@ function module.respawn_player()
         print("[Survival] Restored player cosmetics")
     end
     
-    -- 7. Restore player visuals AFTER cosmetics (so alpha is correct)
-    restore_player_visuals(player_entity)
-    print("[Survival] Restored player visuals (sprites + cape)")
-    
-    -- 7b. Fix inventory item sprites - disable "enabled_in_hand" on all inventory items
+    -- 7. Fix inventory item sprites - disable "enabled_in_hand" on all inventory items
     -- This prevents items from appearing stuck to the player
     local children = EntityGetAllChildren(player_entity) or {}
     for _, child in ipairs(children) do
@@ -631,41 +714,16 @@ function module.revive_player_in_place()
         return
     end
     
-    if not death_state.death_location then return end
-    
     print("[Survival] Being revived in place...")
     
-    -- Helper function to restore visuals (sprites)
-    local function restore_player_visuals(entity)
-        if not entity or not EntityGetIsAlive(entity) then return end
-        
-        -- Restore alpha on sprites
-        local sprites = EntityGetComponentIncludingDisabled(entity, "SpriteComponent") or {}
-        for _, sprite in ipairs(sprites) do
-            ComponentSetValue2(sprite, "alpha", 1.0)
-        end
-        
-        -- Recursively process all children
-        local children = EntityGetAllChildren(entity) or {}
-        for _, child in ipairs(children) do
-            restore_player_visuals(child)
-        end
+    -- Get current position (where player fell/landed)
+    local x, y = EntityGetTransform(player_entity)
+    if not x or not y then
+        x, y = death_state.death_location.x, death_state.death_location.y
     end
     
-    -- Recreate the cape
-    local x, y = death_state.death_location.x, death_state.death_location.y
-    local cape_file = "mods/quant.ew/files/system/player/tmp/" .. ctx.my_id .. "_cape.xml"
-    local new_cape = EntityLoad(cape_file, x, y)
-    if new_cape and new_cape ~= 0 then
-        EntityAddChild(player_entity, new_cape)
-        print("[Survival] Recreated cape entity")
-    end
-    
-    -- 1. Re-enable controls
-    local controls = EntityGetFirstComponentIncludingDisabled(player_entity, "ControlsComponent")
-    if controls then
-        ComponentSetValue2(controls, "enabled", true)
-    end
+    -- 1. Controls are already enabled (we don't disable the component anymore)
+    -- The downed state just clears inputs every frame, which stops when is_dead becomes false
     
     -- 1b. Re-enable GenomeDataComponent so enemies can target player again
     local genome_comps = EntityGetComponentIncludingDisabled(player_entity, "GenomeDataComponent") or {}
@@ -698,8 +756,45 @@ function module.revive_player_in_place()
     -- 1e. Re-enable quick inventory items (potions, Kammi, etc.)
     enable_quick_inventory_items(player_entity)
     
-    -- 2. Stay at death location (revived in place)
-    EntitySetTransform(player_entity, x, y)
+    -- 1f. Re-enable InventoryGuiComponent (was disabled to prevent hotkey switching)
+    local inv_gui = EntityGetFirstComponentIncludingDisabled(player_entity, "InventoryGuiComponent")
+    if inv_gui then
+        EntitySetComponentIsEnabled(player_entity, inv_gui, true)
+    end
+    
+    -- 1g. Re-enable all wands' AbilityComponent and restore item sprites
+    local children = EntityGetAllChildren(player_entity) or {}
+    for _, child in ipairs(children) do
+        if EntityGetName(child) == "inventory_quick" then
+            local items = EntityGetAllChildren(child) or {}
+            for _, item in ipairs(items) do
+                -- Re-enable ability
+                local ability = EntityGetFirstComponentIncludingDisabled(item, "AbilityComponent")
+                if ability then
+                    EntitySetComponentIsEnabled(item, ability, true)
+                end
+                -- Restore item sprites (set to inventory mode)
+                EntitySetComponentsWithTagEnabled(item, "enabled_in_hand", false)
+                EntitySetComponentsWithTagEnabled(item, "enabled_in_world", false)
+                EntitySetComponentsWithTagEnabled(item, "enabled_in_inventory", true)
+                -- Re-enable any directly disabled SpriteComponents
+                local sprites = EntityGetComponentIncludingDisabled(item, "SpriteComponent") or {}
+                for _, sprite in ipairs(sprites) do
+                    EntitySetComponentIsEnabled(item, sprite, true)
+                end
+            end
+        end
+        -- Re-enable arm sprite that was hidden during downed state
+        if EntityGetName(child) == "arm_r" or EntityHasTag(child, "player_arm_r") then
+            local arm_sprites = EntityGetComponentIncludingDisabled(child, "SpriteComponent") or {}
+            for _, sprite in ipairs(arm_sprites) do
+                EntitySetComponentIsEnabled(child, sprite, true)
+            end
+        end
+    end
+    
+    -- 2. Stay at current position but RESET ROTATION to 0 (was rotated 90 degrees when downed)
+    EntitySetTransform(player_entity, x, y, 0, 1, 1)
     
     -- 3. Reset velocity
     local char_comp = EntityGetFirstComponentIncludingDisabled(player_entity, "CharacterDataComponent")
@@ -1029,6 +1124,177 @@ function module.is_house_placed()
 end
 
 -- ============================================================================
+-- REVIVAL UI RENDERING
+-- ============================================================================
+
+local revival_gui = nil
+
+local function render_revival_ui()
+    -- Create GUI if needed
+    if not revival_gui then
+        revival_gui = GuiCreate()
+    end
+    GuiStartFrame(revival_gui)
+    
+    local screen_w, screen_h = GuiGetScreenDimensions(revival_gui)
+    local center_x = screen_w / 2
+    
+    -- DOWNED PLAYER UI: Show "Hold E to Respawn" with progress bar
+    if death_state.is_dead then
+        local text = "Hold E to Respawn"
+        local progress = 0
+        
+        if death_state.reviver_peer_id then
+            -- Being revived by someone
+            local reviver_data = ctx.players[death_state.reviver_peer_id]
+            local reviver_name = reviver_data and reviver_data.name or "Player"
+            text = "Being revived by " .. reviver_name .. "..."
+            progress = death_state.revive_progress
+        elseif death_state.self_respawn_hold_start then
+            -- Holding E to self-respawn
+            local hold_frames = GameGetFrameNum() - death_state.self_respawn_hold_start
+            local required_frames = RESPAWN_DELAY * 60
+            progress = math.min(1.0, hold_frames / required_frames)
+        end
+        
+        -- Calculate dimensions
+        local text_w, text_h = GuiGetTextDimensions(revival_gui, text)
+        local bar_width = 100
+        local bar_height = 6
+        local total_width = math.max(text_w, bar_width) + 20
+        local total_height = text_h + bar_height + 15
+        
+        -- Position at bottom center (like base prompt)
+        local box_x = center_x - total_width / 2
+        local box_y = screen_h - 70
+        
+        -- Draw background box
+        GuiZSetForNextWidget(revival_gui, -50)
+        GuiOptionsAddForNextWidget(revival_gui, 2)  -- NonInteractive
+        GuiImageNinePiece(revival_gui, 10000, box_x, box_y, total_width, total_height, 1,
+            "data/ui_gfx/decorations/9piece0_gray.png", "data/ui_gfx/decorations/9piece0_gray.png")
+        
+        -- Main text (centered in box)
+        local text_x = center_x - text_w / 2
+        local text_y = box_y + 5
+        GuiZSetForNextWidget(revival_gui, -51)
+        GuiOptionsAddForNextWidget(revival_gui, 2)  -- NonInteractive
+        if death_state.reviver_peer_id then
+            GuiColorSetForNextWidget(revival_gui, 0.5, 1, 0.5, 1)  -- Green when being revived
+        else
+            GuiColorSetForNextWidget(revival_gui, 1, 0.7, 0.7, 1)  -- Light red for respawn
+        end
+        GuiText(revival_gui, text_x, text_y, text)
+        
+        -- Progress bar background
+        local bar_x = center_x - bar_width / 2
+        local bar_y = text_y + text_h + 5
+        
+        -- Draw progress bar as text characters (simple but works)
+        local bar_chars = 20
+        local filled_chars = math.floor(bar_chars * progress)
+        local empty_chars = bar_chars - filled_chars
+        local bar_text = string.rep("|", filled_chars) .. string.rep(".", empty_chars)
+        
+        local bar_text_w, _ = GuiGetTextDimensions(revival_gui, bar_text)
+        GuiZSetForNextWidget(revival_gui, -51)
+        GuiOptionsAddForNextWidget(revival_gui, 2)  -- NonInteractive
+        if death_state.reviver_peer_id then
+            GuiColorSetForNextWidget(revival_gui, 0.3, 1, 0.3, 1)  -- Green for being revived
+        else
+            GuiColorSetForNextWidget(revival_gui, 1, 0.6, 0.2, 1)  -- Orange for self-respawn
+        end
+        GuiText(revival_gui, center_x - bar_text_w / 2, bar_y, bar_text)
+        
+        return  -- Don't show revive prompt if we're dead
+    end
+    
+    -- ALIVE PLAYER UI: Show "Hold E to Revive" when near downed player
+    if revive_state.target_peer_id then
+        local target_data = downed_players[revive_state.target_peer_id]
+        if target_data then
+            local target_name = target_data.name or "Player"
+            local text = "Hold E to Revive " .. target_name
+            local progress = revive_state.progress or 0
+            
+            -- Calculate dimensions
+            local text_w, text_h = GuiGetTextDimensions(revival_gui, text)
+            local bar_width = 100
+            local bar_height = 6
+            local total_width = math.max(text_w, bar_width) + 20
+            local total_height = text_h + bar_height + 15
+            
+            -- Position at bottom center
+            local box_x = center_x - total_width / 2
+            local box_y = screen_h - 70
+            
+            -- Draw background box
+            GuiZSetForNextWidget(revival_gui, -50)
+            GuiOptionsAddForNextWidget(revival_gui, 2)
+            GuiImageNinePiece(revival_gui, 10010, box_x, box_y, total_width, total_height, 1,
+                "data/ui_gfx/decorations/9piece0_gray.png", "data/ui_gfx/decorations/9piece0_gray.png")
+            
+            -- Main text
+            local text_x = center_x - text_w / 2
+            local text_y = box_y + 5
+            GuiZSetForNextWidget(revival_gui, -51)
+            GuiOptionsAddForNextWidget(revival_gui, 2)
+            GuiColorSetForNextWidget(revival_gui, 0.5, 1, 0.5, 1)  -- Green
+            GuiText(revival_gui, text_x, text_y, text)
+            
+            -- Progress bar as text
+            local bar_x = center_x - bar_width / 2
+            local bar_y = text_y + text_h + 5
+            
+            local bar_chars = 20
+            local filled_chars = math.floor(bar_chars * progress)
+            local empty_chars = bar_chars - filled_chars
+            local bar_text = string.rep("|", filled_chars) .. string.rep(".", empty_chars)
+            
+            local bar_text_w, _ = GuiGetTextDimensions(revival_gui, bar_text)
+            GuiZSetForNextWidget(revival_gui, -51)
+            GuiOptionsAddForNextWidget(revival_gui, 2)
+            GuiColorSetForNextWidget(revival_gui, 0.3, 1, 0.3, 1)  -- Green
+            GuiText(revival_gui, center_x - bar_text_w / 2, bar_y, bar_text)
+        end
+    else
+        -- Check if near a downed player but not actively reviving (just show prompt)
+        if ctx.my_player and ctx.my_player.entity and EntityGetIsAlive(ctx.my_player.entity) then
+            local px, py = EntityGetTransform(ctx.my_player.entity)
+            if px and py then
+                for peer_id, downed_data in pairs(downed_players) do
+                    if peer_id ~= ctx.my_id then
+                        local dx = px - downed_data.x
+                        local dy = py - downed_data.y
+                        local dist = math.sqrt(dx * dx + dy * dy)
+                        if dist <= REVIVE_DISTANCE then
+                            -- Show simple prompt (like base prompt)
+                            local text = "Press E to Revive " .. (downed_data.name or "Player")
+                            local text_w, text_h = GuiGetTextDimensions(revival_gui, text)
+                            
+                            local box_x = center_x - (text_w + 10) / 2
+                            local box_y = screen_h - 60
+                            
+                            -- Background
+                            GuiZSetForNextWidget(revival_gui, -50)
+                            GuiOptionsAddForNextWidget(revival_gui, 2)
+                            GuiImageNinePiece(revival_gui, 10020, box_x, box_y, text_w + 10, text_h + 6, 1,
+                                "data/ui_gfx/decorations/9piece0_gray.png", "data/ui_gfx/decorations/9piece0_gray.png")
+                            
+                            -- Text
+                            GuiZSetForNextWidget(revival_gui, -51)
+                            GuiOptionsAddForNextWidget(revival_gui, 2)
+                            GuiText(revival_gui, box_x + 5, box_y + 3, text)
+                            break
+                        end
+                    end
+                end
+            end
+        end
+    end
+end
+
+-- ============================================================================
 -- WORLD UPDATE
 -- ============================================================================
 
@@ -1037,17 +1303,44 @@ function module.on_world_update()
     if death_state.is_dead then
         local current_frame = GameGetFrameNum()
         
-        -- Keep player at death location
-        if death_state.death_location and ctx.my_player.entity then
-            EntitySetTransform(ctx.my_player.entity, death_state.death_location.x, death_state.death_location.y)
-            
-            -- Kill cape if player_sync.lua recreated it
-            local children = EntityGetAllChildren(ctx.my_player.entity) or {}
-            for _, child in ipairs(children) do
-                if EntityGetName(child) == "cape" then
-                    EntityKill(child)
-                    break
+        -- DON'T freeze position - let physics handle it naturally
+        -- Player will fall and land where they die
+        -- Update death_location to track where player ends up (for reviver proximity check)
+        if ctx.my_player and ctx.my_player.entity then
+            local px, py, rotation = EntityGetTransform(ctx.my_player.entity)
+            if px and py then
+                death_state.death_location = { x = px, y = py }
+                
+                -- Maintain 90 degree rotation while downed (physics might reset it)
+                local target_rotation = math.pi / 2  -- 90 degrees
+                if math.abs(rotation - target_rotation) > 0.01 then
+                    EntitySetTransform(ctx.my_player.entity, px, py, target_rotation, 1, 1)
                 end
+                
+                -- Update other players about our position periodically (every 30 frames)
+                if current_frame % 30 == 0 then
+                    rpc.update_downed_position(ctx.my_id, px, py)
+                end
+            end
+            
+            -- CONTINUOUSLY clear all movement/action inputs while downed
+            -- This prevents the player from moving, firing, etc. but keeps InputIsKeyDown working
+            local controls = EntityGetFirstComponentIncludingDisabled(ctx.my_player.entity, "ControlsComponent")
+            if controls then
+                ComponentSetValue2(controls, "mButtonDownFire", false)
+                ComponentSetValue2(controls, "mButtonDownFire2", false)
+                ComponentSetValue2(controls, "mButtonFrameFire", 0)
+                ComponentSetValue2(controls, "mButtonFrameFire2", 0)
+                ComponentSetValue2(controls, "mButtonDownLeft", false)
+                ComponentSetValue2(controls, "mButtonDownRight", false)
+                ComponentSetValue2(controls, "mButtonDownUp", false)
+                ComponentSetValue2(controls, "mButtonDownDown", false)
+                ComponentSetValue2(controls, "mButtonDownJump", false)
+                ComponentSetValue2(controls, "mButtonDownFly", false)
+                ComponentSetValue2(controls, "mButtonDownKick", false)
+                ComponentSetValue2(controls, "mButtonDownEat", false)
+                ComponentSetValue2(controls, "mButtonDownThrow", false)
+                ComponentSetValue2(controls, "mButtonDownRightClick", false)
             end
         end
         
@@ -1055,24 +1348,31 @@ function module.on_world_update()
         if death_state.reviver_peer_id then
             -- Being revived - show progress (handled by reviver's RPC updates)
             -- Revival completion is handled by RPC
+            render_revival_ui()  -- Still need to render UI!
             return
         end
         
         -- Check if player is holding E to self-respawn
-        local e_held = InputIsKeyDown(18)  -- E key
-        if not e_held and ctx.my_player and ctx.my_player.entity then
-            local controls = EntityGetFirstComponentIncludingDisabled(ctx.my_player.entity, "ControlsComponent")
-            if controls then
-                e_held = ComponentGetValue2(controls, "mButtonDownInteract")
-            end
+        -- Use simple hold logic: if key is down, we are holding. If not, we reset.
+        local e_held = InputIsKeyDown(18)
+        
+        -- Also check mButtonDownInteract from controls as backup
+        local controls = EntityGetFirstComponentIncludingDisabled(ctx.my_player.entity, "ControlsComponent")
+        local interact_button = false
+        if controls then
+            interact_button = ComponentGetValue2(controls, "mButtonDownInteract")
         end
         
-        if e_held then
-            -- Start or continue holding E
+        -- Use either method
+        local is_holding = e_held or interact_button
+        
+        if is_holding then
+            -- Start tracking if not already
             if not death_state.self_respawn_hold_start then
                 death_state.self_respawn_hold_start = current_frame
             end
             
+            -- Calculate progress
             local hold_frames = current_frame - death_state.self_respawn_hold_start
             local required_frames = RESPAWN_DELAY * 60
             local progress = hold_frames / required_frames
@@ -1084,11 +1384,15 @@ function module.on_world_update()
                 return
             end
         else
-            -- Released E - reset progress
-            death_state.self_respawn_hold_start = nil
+            -- Not holding E
+            if death_state.self_respawn_hold_start then
+                death_state.self_respawn_hold_start = nil
+            end
         end
         
-        return -- Skip other updates while dead
+        -- Render the downed UI and return (skip other updates while dead)
+        render_revival_ui()
+        return
     end
     
     -- ALIVE PLAYER: Check for nearby downed players to revive
@@ -1113,15 +1417,16 @@ function module.on_world_update()
             
             if nearest_downed and nearest_dist <= REVIVE_DISTANCE then
                 -- Near a downed player - check if holding E
-                local e_held = InputIsKeyDown(18)
-                if not e_held then
-                    local controls = EntityGetFirstComponentIncludingDisabled(ctx.my_player.entity, "ControlsComponent")
-                    if controls then
-                        e_held = ComponentGetValue2(controls, "mButtonDownInteract")
-                    end
+                -- Use robust check: InputIsKeyDown(18) OR mButtonDownInteract
+                local e_input = InputIsKeyDown(18)
+                local controls = EntityGetFirstComponentIncludingDisabled(ctx.my_player.entity, "ControlsComponent")
+                local interact_btn = false
+                if controls then
+                    interact_btn = ComponentGetValue2(controls, "mButtonDownInteract")
                 end
+                local is_holding = e_input or interact_btn
                 
-                if e_held then
+                if is_holding then
                     -- Start or continue reviving
                     if revive_state.target_peer_id ~= nearest_downed.peer_id then
                         -- Started reviving a new target
@@ -1254,146 +1559,6 @@ function module.on_world_update()
     render_revival_ui()
 end
 
--- ============================================================================
--- REVIVAL UI RENDERING
--- ============================================================================
-
-local revival_gui = nil
-
-local function render_revival_ui()
-    -- Create GUI if needed
-    if not revival_gui then
-        revival_gui = GuiCreate()
-    end
-    GuiStartFrame(revival_gui)
-    
-    local screen_w, screen_h = GuiGetScreenDimensions(revival_gui)
-    local center_x = screen_w / 2
-    local center_y = screen_h / 2
-    
-    -- DOWNED PLAYER UI: Show "Hold E to Respawn" with progress bar
-    if death_state.is_dead then
-        local text = "HOLD E TO RESPAWN"
-        local progress = 0
-        
-        if death_state.reviver_peer_id then
-            -- Being revived by someone
-            local reviver_data = ctx.players[death_state.reviver_peer_id]
-            local reviver_name = reviver_data and reviver_data.name or "Player"
-            text = "BEING REVIVED BY " .. reviver_name
-            progress = death_state.revive_progress
-        elseif death_state.self_respawn_hold_start then
-            -- Holding E to self-respawn
-            local hold_frames = GameGetFrameNum() - death_state.self_respawn_hold_start
-            local required_frames = RESPAWN_DELAY * 60
-            progress = math.min(1.0, hold_frames / required_frames)
-        end
-        
-        -- Main text
-        GuiColorSetForNextWidget(revival_gui, 1, 0.3, 0.3, 1)
-        local text_w, text_h = GuiGetTextDimensions(revival_gui, text)
-        GuiZSetForNextWidget(revival_gui, -100)
-        GuiText(revival_gui, center_x - text_w / 2, center_y - 30, text)
-        
-        -- Progress bar background
-        local bar_width = 150
-        local bar_height = 10
-        local bar_x = center_x - bar_width / 2
-        local bar_y = center_y - 15
-        
-        GuiZSetForNextWidget(revival_gui, -99)
-        GuiColorSetForNextWidget(revival_gui, 0.2, 0.2, 0.2, 0.8)
-        GuiOptionsAddForNextWidget(revival_gui, GUI_OPTION.NonInteractive)
-        GuiImage(revival_gui, 10001, bar_x, bar_y, "data/ui_gfx/empty.png", 0.8, bar_width / 1, bar_height / 1)
-        
-        -- Progress bar fill
-        if progress > 0 then
-            local fill_width = bar_width * progress
-            GuiZSetForNextWidget(revival_gui, -100)
-            if death_state.reviver_peer_id then
-                GuiColorSetForNextWidget(revival_gui, 0.3, 1, 0.3, 1)  -- Green for being revived
-            else
-                GuiColorSetForNextWidget(revival_gui, 1, 0.5, 0.3, 1)  -- Orange for self-respawn
-            end
-            GuiOptionsAddForNextWidget(revival_gui, GUI_OPTION.NonInteractive)
-            GuiImage(revival_gui, 10002, bar_x, bar_y, "data/ui_gfx/empty.png", 1, fill_width / 1, bar_height / 1)
-        end
-        
-        -- Subtext
-        local subtext = "(Items will drop at death location)"
-        if death_state.reviver_peer_id then
-            subtext = "(Keep all items, revive with half HP)"
-        end
-        GuiColorSetForNextWidget(revival_gui, 0.7, 0.7, 0.7, 1)
-        local sub_w, sub_h = GuiGetTextDimensions(revival_gui, subtext)
-        GuiZSetForNextWidget(revival_gui, -100)
-        GuiText(revival_gui, center_x - sub_w / 2, center_y + 5, subtext)
-        
-        return  -- Don't show revive prompt if we're dead
-    end
-    
-    -- ALIVE PLAYER UI: Show "Hold E to Revive" when near downed player
-    if revive_state.target_peer_id then
-        local target_data = downed_players[revive_state.target_peer_id]
-        if target_data then
-            local target_name = target_data.name or "Player"
-            local text = "HOLD E TO REVIVE " .. target_name
-            
-            -- Calculate progress
-            local progress = revive_state.progress or 0
-            
-            -- Main text
-            GuiColorSetForNextWidget(revival_gui, 0.3, 1, 0.3, 1)
-            local text_w, text_h = GuiGetTextDimensions(revival_gui, text)
-            GuiZSetForNextWidget(revival_gui, -100)
-            GuiText(revival_gui, center_x - text_w / 2, screen_h - 80, text)
-            
-            -- Progress bar background
-            local bar_width = 150
-            local bar_height = 10
-            local bar_x = center_x - bar_width / 2
-            local bar_y = screen_h - 65
-            
-            GuiZSetForNextWidget(revival_gui, -99)
-            GuiColorSetForNextWidget(revival_gui, 0.2, 0.2, 0.2, 0.8)
-            GuiOptionsAddForNextWidget(revival_gui, GUI_OPTION.NonInteractive)
-            GuiImage(revival_gui, 10003, bar_x, bar_y, "data/ui_gfx/empty.png", 0.8, bar_width / 1, bar_height / 1)
-            
-            -- Progress bar fill
-            if progress > 0 then
-                local fill_width = bar_width * progress
-                GuiZSetForNextWidget(revival_gui, -100)
-                GuiColorSetForNextWidget(revival_gui, 0.3, 1, 0.3, 1)
-                GuiOptionsAddForNextWidget(revival_gui, GUI_OPTION.NonInteractive)
-                GuiImage(revival_gui, 10004, bar_x, bar_y, "data/ui_gfx/empty.png", 1, fill_width / 1, bar_height / 1)
-            end
-        end
-    else
-        -- Check if near a downed player but not actively reviving
-        if ctx.my_player and ctx.my_player.entity and EntityGetIsAlive(ctx.my_player.entity) then
-            local px, py = EntityGetTransform(ctx.my_player.entity)
-            if px and py then
-                for peer_id, downed_data in pairs(downed_players) do
-                    if peer_id ~= ctx.my_id then
-                        local dx = px - downed_data.x
-                        local dy = py - downed_data.y
-                        local dist = math.sqrt(dx * dx + dy * dy)
-                        if dist <= REVIVE_DISTANCE then
-                            -- Show prompt to revive
-                            local text = "Press E to Revive " .. (downed_data.name or "Player")
-                            GuiColorSetForNextWidget(revival_gui, 0.3, 1, 0.3, 1)
-                            local text_w, text_h = GuiGetTextDimensions(revival_gui, text)
-                            GuiZSetForNextWidget(revival_gui, -100)
-                            GuiText(revival_gui, center_x - text_w / 2, screen_h - 80, text)
-                            break
-                        end
-                    end
-                end
-            end
-        end
-    end
-end
-
 -- Returns true if an interaction was triggered
 function check_nearby_interactables()
     if ctx.my_player == nil or ctx.my_player.entity == nil then
@@ -1464,6 +1629,15 @@ function rpc.player_downed(peer_id, x, y, player_name)
     if peer_id ~= ctx.my_id then
         GamePrint((player_name or "Player") .. " is down!")
         print("[Survival] Player " .. peer_id .. " is downed at " .. x .. ", " .. y)
+    end
+end
+
+-- Update downed player position (as they fall/move)
+rpc.opts_everywhere()
+function rpc.update_downed_position(peer_id, x, y)
+    if downed_players[peer_id] then
+        downed_players[peer_id].x = x
+        downed_players[peer_id].y = y
     end
 end
 
