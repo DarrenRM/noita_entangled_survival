@@ -6,17 +6,42 @@
 --    - Host spawns with Kammi item, throws to place base
 --    - House interior has "Open Base" zone for storage and upgrades
 --    - Location persists across save/reload via Globals
--- 2. Dropped backpack death system
---    - On death: drop wands, spells go into interactable backpack
---    - 5-second respawn delay with countdown
---    - Respawn at base (or default spawn if no base)
+--
+-- 2. Player Revival System (replaces instant respawn)
+--    - When a player dies, they enter "downed" state (invisible, invulnerable)
+--    - Items are NOT dropped immediately - held until respawn decision
+--    - System broadcasts "[PlayerName] is down!" to all players
+--    
+--    SELF-RESPAWN (Hold E for 5 seconds):
+--    - Downed player can hold E to respawn at base
+--    - Progress bar fills over 5 seconds
+--    - When complete: drops wands/backpack at death location, teleports to base
+--    - Full health on respawn
+--    
+--    PLAYER REVIVAL (Hold E near downed player):
+--    - Alive players within 30px of downed player see "Press E to Revive"
+--    - Hold E for 5 seconds to revive teammate
+--    - Revived player KEEPS all items (wands, spells, potions)
+--    - Revived with HALF health (balance penalty)
+--    - Revives in place at death location
+--    - If reviver releases E or moves away, revival is cancelled
+--
 -- 3. Base storage (6x6 inventory inside house)
 --    - Drop items inside house to deposit
 --    - Press E to view/withdraw items
 --    - Starter spells generated on first base placement
+--
 -- 4. Holy Mountain upgrades
---    - Castle statue spawns in Holy Mountains
+--    - Castle statue spawns in Holy Mountains (HM1-6 auto-detected, HM7 fixed position)
 --    - Provides upgrade shop similar to base upgrades
+--    - Upgrades unlock based on ACTUAL Holy Mountain tier (not visit order)
+--    - HM7 unlocks Base Portal for ALL players (teleports to chunk 7,14)
+--
+-- 5. Base Portal (unlocked at Holy Mountain 7)
+--    - Portal spawns 100px above base when any player reaches HM7
+--    - Teleports players to coordinates 3840, 7395 (chunk 7,14)
+--    - Portal relocates when base is moved
+--    - Shared unlock - when one player reaches HM7, all players get the portal
 --
 -- ARCHITECTURE:
 -- This module loads sub-modules and coordinates between them:
@@ -24,7 +49,7 @@
 -- - dropped_backpack.lua: Death backpack creation and UI
 -- - base_storage.lua: House interior inventory system
 -- - base_upgrades.lua: Purchasable upgrades in the base UI
--- - holy_mountain_upgrades.lua: Holy Mountain upgrade statue
+-- - holy_mountain_upgrades.lua: Holy Mountain upgrade statue + Base Portal
 
 local rpc = net.new_rpc_namespace()
 
@@ -54,13 +79,32 @@ local survival_state = {
 }
 
 -- Death/respawn state
-local RESPAWN_DELAY = 5.0  -- Seconds to wait before respawning
+local RESPAWN_DELAY = 5.0  -- Seconds to hold E before respawning/reviving
+local REVIVE_DISTANCE = 30  -- Pixels - how close a reviver needs to be
 local death_state = {
     is_dead = false,
     death_time = 0,
     death_location = nil,  -- {x, y}
-    last_seconds_left = nil,
+    
+    -- Revival system - items held until respawn decision
+    items_dropped = false,  -- Have we dropped wands/backpack yet?
+    
+    -- Self-respawn progress (holding E to respawn at base)
+    self_respawn_hold_start = nil,  -- Frame when E was first held
+    
+    -- Being revived by another player
+    reviver_peer_id = nil,  -- Who is reviving us
+    revive_progress = 0,    -- 0.0 to 1.0
 }
+
+-- Reviver state (for alive players reviving others)
+local revive_state = {
+    target_peer_id = nil,   -- Who we're trying to revive
+    hold_start = nil,       -- Frame when we started holding E
+}
+
+-- Track which players are currently downed (for all players to see)
+local downed_players = {}  -- { [peer_id] = { x = x, y = y, name = name } }
 
 -- Interaction cooldown
 local last_interact_frame = 0
@@ -230,22 +274,21 @@ function module.handle_player_death(player_entity)
     death_state.is_dead = true
     death_state.death_time = GameGetFrameNum()
     death_state.death_location = { x = x, y = y }
-    death_state.last_seconds_left = nil
+    death_state.items_dropped = false  -- Don't drop items yet - wait for respawn decision
+    death_state.self_respawn_hold_start = nil
+    death_state.reviver_peer_id = nil
+    death_state.revive_progress = 0
     
-    -- Create dropped backpack with player's spells at death location
-    if dropped_backpack then
-        dropped_backpack.create_at_death(ctx.my_player, x, y)
-    end
-    
-    -- Drop wands on ground
-    drop_wands_at_location(player_entity, x, y)
-    
-    -- Clear spell inventory (spells are in the backpack now)
-    clear_spell_inventory(player_entity)
+    -- DON'T drop wands/backpack yet - hold them until player chooses to respawn
+    -- If revived, they keep their items. If they self-respawn, items drop then.
     
     -- Disable item throwing/usage during death by disabling ItemComponent on all quick inventory items
     -- Items stay in inventory but can't be used/thrown (including Kammis - prevents accidental base relocation)
     disable_quick_inventory_items(player_entity)
+    
+    -- Broadcast that we're downed
+    local my_name = ctx.my_player.name or "Player"
+    rpc.player_downed(ctx.my_id, x, y, my_name)
     
     -- Spawn ragdoll for visual feedback
     LoadRagdoll("mods/quant.ew/files/system/player/tmp/" .. ctx.my_id .. "_ragdoll.txt", x, y)
@@ -374,8 +417,8 @@ function module.handle_player_death(player_entity)
     -- 5. Keep player at death location during countdown
     EntitySetTransform(player_entity, x, y)
     
-    print("[Survival] Entered death state - waiting " .. RESPAWN_DELAY .. " seconds")
-    GamePrint("You died! Respawning in " .. RESPAWN_DELAY .. " seconds...")
+    print("[Survival] Entered death state - waiting for respawn or revival")
+    GamePrint("You are down! Hold E to respawn, or wait for revival...")
     
     return true  -- We handled the death
 end
@@ -552,6 +595,168 @@ function module.respawn_player()
     print("[Survival] Respawn complete")
     
     death_state.is_dead = false
+    death_state.items_dropped = false
+    death_state.self_respawn_hold_start = nil
+    death_state.reviver_peer_id = nil
+    death_state.revive_progress = 0
+end
+
+-- Drop items at death location (called when self-respawning, NOT when revived)
+local function drop_items_at_death_location()
+    if death_state.items_dropped then return end
+    if not death_state.death_location then return end
+    
+    local player_entity = ctx.my_player.entity
+    local x, y = death_state.death_location.x, death_state.death_location.y
+    
+    -- Create dropped backpack with player's spells at death location
+    if dropped_backpack then
+        dropped_backpack.create_at_death(ctx.my_player, x, y)
+    end
+    
+    -- Drop wands on ground
+    drop_wands_at_location(player_entity, x, y)
+    
+    -- Clear spell inventory (spells are in the backpack now)
+    clear_spell_inventory(player_entity)
+    
+    death_state.items_dropped = true
+    print("[Survival] Dropped items at death location")
+end
+
+-- Revive player in place (called when another player revives us)
+function module.revive_player_in_place()
+    local player_entity = ctx.my_player.entity
+    if not player_entity or not EntityGetIsAlive(player_entity) then
+        return
+    end
+    
+    if not death_state.death_location then return end
+    
+    print("[Survival] Being revived in place...")
+    
+    -- Helper function to restore visuals (sprites)
+    local function restore_player_visuals(entity)
+        if not entity or not EntityGetIsAlive(entity) then return end
+        
+        -- Restore alpha on sprites
+        local sprites = EntityGetComponentIncludingDisabled(entity, "SpriteComponent") or {}
+        for _, sprite in ipairs(sprites) do
+            ComponentSetValue2(sprite, "alpha", 1.0)
+        end
+        
+        -- Recursively process all children
+        local children = EntityGetAllChildren(entity) or {}
+        for _, child in ipairs(children) do
+            restore_player_visuals(child)
+        end
+    end
+    
+    -- Recreate the cape
+    local x, y = death_state.death_location.x, death_state.death_location.y
+    local cape_file = "mods/quant.ew/files/system/player/tmp/" .. ctx.my_id .. "_cape.xml"
+    local new_cape = EntityLoad(cape_file, x, y)
+    if new_cape and new_cape ~= 0 then
+        EntityAddChild(player_entity, new_cape)
+        print("[Survival] Recreated cape entity")
+    end
+    
+    -- 1. Re-enable controls
+    local controls = EntityGetFirstComponentIncludingDisabled(player_entity, "ControlsComponent")
+    if controls then
+        ComponentSetValue2(controls, "enabled", true)
+    end
+    
+    -- 1b. Re-enable GenomeDataComponent so enemies can target player again
+    local genome_comps = EntityGetComponentIncludingDisabled(player_entity, "GenomeDataComponent") or {}
+    for _, comp in ipairs(genome_comps) do
+        EntitySetComponentIsEnabled(player_entity, comp, true)
+    end
+    
+    -- 1c. Re-enable HitboxComponent so player can be hit again
+    local hitbox_comps = EntityGetComponentIncludingDisabled(player_entity, "HitboxComponent") or {}
+    for _, comp in ipairs(hitbox_comps) do
+        EntitySetComponentIsEnabled(player_entity, comp, true)
+    end
+    
+    -- 1d. Remove polymorph immunity effect
+    if death_state.polymorph_immunity_effect and EntityGetIsAlive(death_state.polymorph_immunity_effect) then
+        EntityKill(death_state.polymorph_immunity_effect)
+        print("[Survival] Removed polymorph immunity effect")
+    end
+    death_state.polymorph_immunity_effect = nil
+    
+    -- Also remove the VariableStorageComponent we added
+    local var_comps = EntityGetComponentIncludingDisabled(player_entity, "VariableStorageComponent") or {}
+    for _, comp in ipairs(var_comps) do
+        if ComponentGetValue2(comp, "name") == "survival_polymorph_immunity" then
+            EntityRemoveComponent(player_entity, comp)
+            break
+        end
+    end
+    
+    -- 1e. Re-enable quick inventory items (potions, Kammi, etc.)
+    enable_quick_inventory_items(player_entity)
+    
+    -- 2. Stay at death location (revived in place)
+    EntitySetTransform(player_entity, x, y)
+    
+    -- 3. Reset velocity
+    local char_comp = EntityGetFirstComponentIncludingDisabled(player_entity, "CharacterDataComponent")
+    if char_comp then
+        ComponentSetValue2(char_comp, "mVelocity", 0, 0)
+    end
+    
+    -- 4. Set health to HALF (revive penalty) and give brief spawn protection
+    local damage_model = EntityGetFirstComponentIncludingDisabled(player_entity, "DamageModelComponent")
+    if damage_model then
+        local max_hp = ComponentGetValue2(damage_model, "max_hp")
+        ComponentSetValue2(damage_model, "hp", max_hp * 0.5)  -- Half health on revive
+        ComponentSetValue2(damage_model, "mInvincibilityFrames", 120) -- 2 seconds
+        -- Clear any fire/stains
+        ComponentSetValue2(damage_model, "mFireProbability", 0)
+        ComponentSetValue2(damage_model, "mFireFramesLeft", 0)
+        ComponentSetValue2(damage_model, "air_in_lungs", ComponentGetValue2(damage_model, "air_in_lungs_max"))
+        -- Re-enable damage number display
+        ComponentSetValue2(damage_model, "ui_report_damage", true)
+    end
+    
+    -- 5. Restore player colors/cosmetics
+    local cos = dofile_once("mods/quant.ew/files/system/player/player_cosmetics.lua")
+    if cos then
+        cos.player_color(player_entity)
+        cos.player_cosmetics(player_entity)
+    end
+    
+    -- 6. Restore player visuals
+    restore_player_visuals(player_entity)
+    
+    -- 7. Fix inventory item sprites
+    local children = EntityGetAllChildren(player_entity) or {}
+    for _, child in ipairs(children) do
+        if EntityGetName(child) == "inventory_quick" then
+            local items = EntityGetAllChildren(child) or {}
+            for _, item in ipairs(items) do
+                EntitySetComponentsWithTagEnabled(item, "enabled_in_hand", false)
+                EntitySetComponentsWithTagEnabled(item, "enabled_in_world", false)
+                EntitySetComponentsWithTagEnabled(item, "enabled_in_inventory", true)
+            end
+            break
+        end
+    end
+    
+    -- Notify other players
+    rpc.player_revived_complete(ctx.my_id, x, y)
+    
+    GamePrint("You were revived! (Half health)")
+    print("[Survival] Revival complete - kept all items")
+    
+    -- Clear death state
+    death_state.is_dead = false
+    death_state.items_dropped = false
+    death_state.self_respawn_hold_start = nil
+    death_state.reviver_peer_id = nil
+    death_state.revive_progress = 0
 end
 
 -- ============================================================================
@@ -828,41 +1033,132 @@ end
 -- ============================================================================
 
 function module.on_world_update()
-    -- Handle death delay and respawn
+    -- Handle downed state (waiting for respawn or revival)
     if death_state.is_dead then
         local current_frame = GameGetFrameNum()
-        local frames_passed = current_frame - death_state.death_time
-        local frames_delay = RESPAWN_DELAY * 60
         
-        -- Display countdown
-        if frames_passed < frames_delay then
-            local seconds_left = math.ceil((frames_delay - frames_passed) / 60)
+        -- Keep player at death location
+        if death_state.death_location and ctx.my_player.entity then
+            EntitySetTransform(ctx.my_player.entity, death_state.death_location.x, death_state.death_location.y)
             
-            -- Only print when second changes
-            if seconds_left ~= death_state.last_seconds_left then
-                GamePrint("Respawning in " .. seconds_left .. "...")
-                death_state.last_seconds_left = seconds_left
+            -- Kill cape if player_sync.lua recreated it
+            local children = EntityGetAllChildren(ctx.my_player.entity) or {}
+            for _, child in ipairs(children) do
+                if EntityGetName(child) == "cape" then
+                    EntityKill(child)
+                    break
+                end
+            end
+        end
+        
+        -- Check if being revived by another player
+        if death_state.reviver_peer_id then
+            -- Being revived - show progress (handled by reviver's RPC updates)
+            -- Revival completion is handled by RPC
+            return
+        end
+        
+        -- Check if player is holding E to self-respawn
+        local e_held = InputIsKeyDown(18)  -- E key
+        if not e_held and ctx.my_player and ctx.my_player.entity then
+            local controls = EntityGetFirstComponentIncludingDisabled(ctx.my_player.entity, "ControlsComponent")
+            if controls then
+                e_held = ComponentGetValue2(controls, "mButtonDownInteract")
+            end
+        end
+        
+        if e_held then
+            -- Start or continue holding E
+            if not death_state.self_respawn_hold_start then
+                death_state.self_respawn_hold_start = current_frame
             end
             
-            -- Keep player at death location during countdown
-            if death_state.death_location and ctx.my_player.entity then
-                EntitySetTransform(ctx.my_player.entity, death_state.death_location.x, death_state.death_location.y)
-                
-                -- Kill cape if player_sync.lua recreated it
-                local children = EntityGetAllChildren(ctx.my_player.entity) or {}
-                for _, child in ipairs(children) do
-                    if EntityGetName(child) == "cape" then
-                        EntityKill(child)
-                        break
+            local hold_frames = current_frame - death_state.self_respawn_hold_start
+            local required_frames = RESPAWN_DELAY * 60
+            local progress = hold_frames / required_frames
+            
+            if progress >= 1.0 then
+                -- Self-respawn complete - drop items and respawn at base
+                drop_items_at_death_location()
+                module.respawn_player()
+                return
+            end
+        else
+            -- Released E - reset progress
+            death_state.self_respawn_hold_start = nil
+        end
+        
+        return -- Skip other updates while dead
+    end
+    
+    -- ALIVE PLAYER: Check for nearby downed players to revive
+    if ctx.my_player and ctx.my_player.entity and EntityGetIsAlive(ctx.my_player.entity) then
+        local px, py = EntityGetTransform(ctx.my_player.entity)
+        if px and py then
+            -- Find nearest downed player within revive distance
+            local nearest_downed = nil
+            local nearest_dist = REVIVE_DISTANCE + 1
+            
+            for peer_id, downed_data in pairs(downed_players) do
+                if peer_id ~= ctx.my_id then
+                    local dx = px - downed_data.x
+                    local dy = py - downed_data.y
+                    local dist = math.sqrt(dx * dx + dy * dy)
+                    if dist < nearest_dist then
+                        nearest_dist = dist
+                        nearest_downed = { peer_id = peer_id, data = downed_data }
                     end
                 end
             end
             
-            return -- Skip other updates while dead
-        else
-            -- Time to respawn
-            module.respawn_player()
-            return
+            if nearest_downed and nearest_dist <= REVIVE_DISTANCE then
+                -- Near a downed player - check if holding E
+                local e_held = InputIsKeyDown(18)
+                if not e_held then
+                    local controls = EntityGetFirstComponentIncludingDisabled(ctx.my_player.entity, "ControlsComponent")
+                    if controls then
+                        e_held = ComponentGetValue2(controls, "mButtonDownInteract")
+                    end
+                end
+                
+                if e_held then
+                    -- Start or continue reviving
+                    if revive_state.target_peer_id ~= nearest_downed.peer_id then
+                        -- Started reviving a new target
+                        revive_state.target_peer_id = nearest_downed.peer_id
+                        revive_state.hold_start = GameGetFrameNum()
+                        rpc.revive_start(nearest_downed.peer_id)
+                    end
+                    
+                    local hold_frames = GameGetFrameNum() - revive_state.hold_start
+                    local required_frames = RESPAWN_DELAY * 60
+                    revive_state.progress = hold_frames / required_frames
+                    
+                    if revive_state.progress >= 1.0 then
+                        -- Revival complete!
+                        rpc.revive_complete(nearest_downed.peer_id)
+                        revive_state.target_peer_id = nil
+                        revive_state.hold_start = nil
+                        revive_state.progress = 0
+                    end
+                else
+                    -- Released E - cancel revival
+                    if revive_state.target_peer_id then
+                        rpc.revive_cancel(revive_state.target_peer_id)
+                        revive_state.target_peer_id = nil
+                        revive_state.hold_start = nil
+                        revive_state.progress = 0
+                    end
+                end
+            else
+                -- Not near any downed player - cancel any ongoing revival
+                if revive_state.target_peer_id then
+                    rpc.revive_cancel(revive_state.target_peer_id)
+                    revive_state.target_peer_id = nil
+                    revive_state.hold_start = nil
+                    revive_state.progress = 0
+                end
+            end
         end
     end
 
@@ -953,6 +1249,149 @@ function module.on_world_update()
     if upgrade_rewards then
         upgrade_rewards.render()
     end
+    
+    -- Render revival UI (downed state or revive prompt)
+    render_revival_ui()
+end
+
+-- ============================================================================
+-- REVIVAL UI RENDERING
+-- ============================================================================
+
+local revival_gui = nil
+
+local function render_revival_ui()
+    -- Create GUI if needed
+    if not revival_gui then
+        revival_gui = GuiCreate()
+    end
+    GuiStartFrame(revival_gui)
+    
+    local screen_w, screen_h = GuiGetScreenDimensions(revival_gui)
+    local center_x = screen_w / 2
+    local center_y = screen_h / 2
+    
+    -- DOWNED PLAYER UI: Show "Hold E to Respawn" with progress bar
+    if death_state.is_dead then
+        local text = "HOLD E TO RESPAWN"
+        local progress = 0
+        
+        if death_state.reviver_peer_id then
+            -- Being revived by someone
+            local reviver_data = ctx.players[death_state.reviver_peer_id]
+            local reviver_name = reviver_data and reviver_data.name or "Player"
+            text = "BEING REVIVED BY " .. reviver_name
+            progress = death_state.revive_progress
+        elseif death_state.self_respawn_hold_start then
+            -- Holding E to self-respawn
+            local hold_frames = GameGetFrameNum() - death_state.self_respawn_hold_start
+            local required_frames = RESPAWN_DELAY * 60
+            progress = math.min(1.0, hold_frames / required_frames)
+        end
+        
+        -- Main text
+        GuiColorSetForNextWidget(revival_gui, 1, 0.3, 0.3, 1)
+        local text_w, text_h = GuiGetTextDimensions(revival_gui, text)
+        GuiZSetForNextWidget(revival_gui, -100)
+        GuiText(revival_gui, center_x - text_w / 2, center_y - 30, text)
+        
+        -- Progress bar background
+        local bar_width = 150
+        local bar_height = 10
+        local bar_x = center_x - bar_width / 2
+        local bar_y = center_y - 15
+        
+        GuiZSetForNextWidget(revival_gui, -99)
+        GuiColorSetForNextWidget(revival_gui, 0.2, 0.2, 0.2, 0.8)
+        GuiOptionsAddForNextWidget(revival_gui, GUI_OPTION.NonInteractive)
+        GuiImage(revival_gui, 10001, bar_x, bar_y, "data/ui_gfx/empty.png", 0.8, bar_width / 1, bar_height / 1)
+        
+        -- Progress bar fill
+        if progress > 0 then
+            local fill_width = bar_width * progress
+            GuiZSetForNextWidget(revival_gui, -100)
+            if death_state.reviver_peer_id then
+                GuiColorSetForNextWidget(revival_gui, 0.3, 1, 0.3, 1)  -- Green for being revived
+            else
+                GuiColorSetForNextWidget(revival_gui, 1, 0.5, 0.3, 1)  -- Orange for self-respawn
+            end
+            GuiOptionsAddForNextWidget(revival_gui, GUI_OPTION.NonInteractive)
+            GuiImage(revival_gui, 10002, bar_x, bar_y, "data/ui_gfx/empty.png", 1, fill_width / 1, bar_height / 1)
+        end
+        
+        -- Subtext
+        local subtext = "(Items will drop at death location)"
+        if death_state.reviver_peer_id then
+            subtext = "(Keep all items, revive with half HP)"
+        end
+        GuiColorSetForNextWidget(revival_gui, 0.7, 0.7, 0.7, 1)
+        local sub_w, sub_h = GuiGetTextDimensions(revival_gui, subtext)
+        GuiZSetForNextWidget(revival_gui, -100)
+        GuiText(revival_gui, center_x - sub_w / 2, center_y + 5, subtext)
+        
+        return  -- Don't show revive prompt if we're dead
+    end
+    
+    -- ALIVE PLAYER UI: Show "Hold E to Revive" when near downed player
+    if revive_state.target_peer_id then
+        local target_data = downed_players[revive_state.target_peer_id]
+        if target_data then
+            local target_name = target_data.name or "Player"
+            local text = "HOLD E TO REVIVE " .. target_name
+            
+            -- Calculate progress
+            local progress = revive_state.progress or 0
+            
+            -- Main text
+            GuiColorSetForNextWidget(revival_gui, 0.3, 1, 0.3, 1)
+            local text_w, text_h = GuiGetTextDimensions(revival_gui, text)
+            GuiZSetForNextWidget(revival_gui, -100)
+            GuiText(revival_gui, center_x - text_w / 2, screen_h - 80, text)
+            
+            -- Progress bar background
+            local bar_width = 150
+            local bar_height = 10
+            local bar_x = center_x - bar_width / 2
+            local bar_y = screen_h - 65
+            
+            GuiZSetForNextWidget(revival_gui, -99)
+            GuiColorSetForNextWidget(revival_gui, 0.2, 0.2, 0.2, 0.8)
+            GuiOptionsAddForNextWidget(revival_gui, GUI_OPTION.NonInteractive)
+            GuiImage(revival_gui, 10003, bar_x, bar_y, "data/ui_gfx/empty.png", 0.8, bar_width / 1, bar_height / 1)
+            
+            -- Progress bar fill
+            if progress > 0 then
+                local fill_width = bar_width * progress
+                GuiZSetForNextWidget(revival_gui, -100)
+                GuiColorSetForNextWidget(revival_gui, 0.3, 1, 0.3, 1)
+                GuiOptionsAddForNextWidget(revival_gui, GUI_OPTION.NonInteractive)
+                GuiImage(revival_gui, 10004, bar_x, bar_y, "data/ui_gfx/empty.png", 1, fill_width / 1, bar_height / 1)
+            end
+        end
+    else
+        -- Check if near a downed player but not actively reviving
+        if ctx.my_player and ctx.my_player.entity and EntityGetIsAlive(ctx.my_player.entity) then
+            local px, py = EntityGetTransform(ctx.my_player.entity)
+            if px and py then
+                for peer_id, downed_data in pairs(downed_players) do
+                    if peer_id ~= ctx.my_id then
+                        local dx = px - downed_data.x
+                        local dy = py - downed_data.y
+                        local dist = math.sqrt(dx * dx + dy * dy)
+                        if dist <= REVIVE_DISTANCE then
+                            -- Show prompt to revive
+                            local text = "Press E to Revive " .. (downed_data.name or "Player")
+                            GuiColorSetForNextWidget(revival_gui, 0.3, 1, 0.3, 1)
+                            local text_w, text_h = GuiGetTextDimensions(revival_gui, text)
+                            GuiZSetForNextWidget(revival_gui, -100)
+                            GuiText(revival_gui, center_x - text_w / 2, screen_h - 80, text)
+                            break
+                        end
+                    end
+                end
+            end
+        end
+    end
 end
 
 -- Returns true if an interaction was triggered
@@ -1005,6 +1444,83 @@ function rpc.player_respawned(peer_id, x, y)
         local player_data = ctx.players[peer_id]
         if player_data then
             GamePrint((player_data.name or "Player") .. " respawned at base")
+        end
+        -- Remove from downed players list
+        downed_players[peer_id] = nil
+    end
+end
+
+-- ============================================================================
+-- REVIVAL SYSTEM RPC
+-- ============================================================================
+
+-- Broadcast when a player goes down
+rpc.opts_reliable()
+rpc.opts_everywhere()
+function rpc.player_downed(peer_id, x, y, player_name)
+    -- Track this player as downed
+    downed_players[peer_id] = { x = x, y = y, name = player_name }
+    
+    if peer_id ~= ctx.my_id then
+        GamePrint((player_name or "Player") .. " is down!")
+        print("[Survival] Player " .. peer_id .. " is downed at " .. x .. ", " .. y)
+    end
+end
+
+-- Reviver started holding E on a downed player
+rpc.opts_reliable()
+function rpc.revive_start(target_peer_id)
+    if target_peer_id == ctx.my_id and death_state.is_dead then
+        -- Someone is starting to revive me
+        death_state.reviver_peer_id = ctx.rpc_peer_id
+        death_state.revive_progress = 0
+        local reviver_data = ctx.players[ctx.rpc_peer_id]
+        local reviver_name = reviver_data and reviver_data.name or "Player"
+        GamePrint(reviver_name .. " is reviving you...")
+        print("[Survival] Being revived by " .. ctx.rpc_peer_id)
+    end
+end
+
+-- Reviver released E before completion
+rpc.opts_reliable()
+function rpc.revive_cancel(target_peer_id)
+    if target_peer_id == ctx.my_id and death_state.is_dead then
+        -- Revival was cancelled
+        if death_state.reviver_peer_id == ctx.rpc_peer_id then
+            death_state.reviver_peer_id = nil
+            death_state.revive_progress = 0
+            GamePrint("Revival cancelled")
+            print("[Survival] Revival cancelled by " .. ctx.rpc_peer_id)
+        end
+    end
+end
+
+-- Revival completed successfully
+rpc.opts_reliable()
+function rpc.revive_complete(target_peer_id)
+    if target_peer_id == ctx.my_id and death_state.is_dead then
+        -- I'm being revived!
+        local reviver_data = ctx.players[ctx.rpc_peer_id]
+        local reviver_name = reviver_data and reviver_data.name or "Player"
+        GamePrint("Revived by " .. reviver_name .. "!")
+        print("[Survival] Revived by " .. ctx.rpc_peer_id)
+        
+        -- Perform the revival
+        module.revive_player_in_place()
+    end
+end
+
+-- Notify others that revival is complete (for cleanup)
+rpc.opts_reliable()
+rpc.opts_everywhere()
+function rpc.player_revived_complete(peer_id, x, y)
+    -- Remove from downed players list
+    downed_players[peer_id] = nil
+    
+    if peer_id ~= ctx.my_id then
+        local player_data = ctx.players[peer_id]
+        if player_data then
+            GamePrint((player_data.name or "Player") .. " was revived!")
         end
     end
 end
