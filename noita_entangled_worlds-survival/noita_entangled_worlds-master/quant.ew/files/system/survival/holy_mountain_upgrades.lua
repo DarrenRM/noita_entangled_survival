@@ -5,17 +5,36 @@
 -- The statue is placed 380 pixels to the right of the left temple statue (temple_statue_01)
 -- Detection works by scanning for temple_statue entities and spawning our statue nearby
 --
--- LEVEL TRACKING:
--- Holy Mountains are identified by their Y position using the formula: level = floor(y / 512)
--- When a player reaches a NEW holy mountain level (not previously visited), upgrades are unlocked.
--- The game has approximately 7 main holy mountains in the standard descent:
---   Level ~2-3:  After Coal Mines
---   Level ~4-5:  After Snowy Depths  
---   Level ~6-7:  After Hiisi Base
---   Level ~8-9:  After Underground Jungle
---   Level ~10-11: After The Vault
---   Level ~12-13: After Temple of the Art
---   Level ~14+:   After Laboratory (before boss)
+-- HOLY MOUNTAIN EXACT POSITIONS (measured in-game):
+-- These are the bounding boxes for each Holy Mountain area:
+--
+-- HM1 (after Coal Mines):
+--   Y: 1270 to 1525
+--   X: -803 to 230
+--
+-- HM2 (after Snowy Depths):
+--   Y: 2800 to 3035
+--   X: -803 to 230
+--
+-- HM3 (after Hiisi Base):
+--   Y: 4859 to 5070
+--   X: -803 to 230
+--
+-- HM4 (after Underground Jungle):
+--   Y: 6400 to 6620
+--   X: -803 to 230
+--
+-- HM5 (after The Vault):
+--   Y: 8440 to 8660
+--   X: -803 to 230
+--
+-- HM6 (after Temple of the Art):
+--   Y: 10490 to 10720
+--   X: -803 to 230
+--
+-- HM7 (after Laboratory, before boss):
+--   Y: 13040 to 13275
+--   X: 1760 to 2693  (NOTE: Different X range than other HMs!)
 
 local rpc = net.new_rpc_namespace()
 
@@ -73,6 +92,10 @@ local state = {
     notification_start_frame = 0,
     notification_text = "",
     notification_subtext = "",
+
+    -- Base Portal state (unlocked when HM7 is reached by ANY player)
+    base_portal_unlocked = false,
+    base_portal_entity = nil,  -- Current portal entity ID
 }
 
 -- Configuration
@@ -102,6 +125,10 @@ local load_visited_levels_from_globals
 local trigger_upgrade_unlock
 local show_upgrade_notification
 local hide_upgrade_notification
+local spawn_base_portal
+local destroy_base_portal
+local update_base_portal
+local unlock_base_portal
 
 -- ============================================================================
 -- HOLY MOUNTAIN LEVEL CALCULATION
@@ -118,16 +145,59 @@ local function level_to_y_position(level)
     return (level * LEVEL_DIVISOR) + (LEVEL_DIVISOR / 2)
 end
 
--- Get a human-readable holy mountain number (1-based)
--- Maps the internal level to which holy mountain # it is
-local function get_holy_mountain_number(level)
-    -- Holy Mountains are roughly at these levels:
-    -- HM1: level ~2-3 (after Coal Mines, Y ~1300)
-    -- HM2: level ~4-5 (after Snowy Depths, Y ~2500)
-    -- HM3: level ~6-7 (after Hiisi Base, Y ~3500)
-    -- etc.
-    -- We'll count based on unique visits rather than trying to map perfectly
-    return state.holy_mountain_count
+-- Holy Mountain bounding boxes (measured in-game)
+-- Format: { y_min, y_max, x_min, x_max }
+local HOLY_MOUNTAIN_BOUNDS = {
+    [1] = { y_min = 1270, y_max = 1525, x_min = -803, x_max = 230 },   -- After Coal Mines
+    [2] = { y_min = 2800, y_max = 3035, x_min = -803, x_max = 230 },   -- After Snowy Depths
+    [3] = { y_min = 4859, y_max = 5070, x_min = -803, x_max = 230 },   -- After Hiisi Base
+    [4] = { y_min = 6400, y_max = 6620, x_min = -803, x_max = 230 },   -- After Underground Jungle
+    [5] = { y_min = 8440, y_max = 8660, x_min = -803, x_max = 230 },   -- After The Vault
+    [6] = { y_min = 10490, y_max = 10720, x_min = -803, x_max = 230 }, -- After Temple of the Art
+    [7] = { y_min = 13040, y_max = 13275, x_min = 1760, x_max = 2693 }, -- After Laboratory (different X!)
+}
+
+-- Check if a position is inside a specific Holy Mountain
+local function is_in_holy_mountain(pos_x, pos_y, hm_number)
+    local bounds = HOLY_MOUNTAIN_BOUNDS[hm_number]
+    if not bounds then return false end
+
+    return pos_x >= bounds.x_min and pos_x <= bounds.x_max and
+           pos_y >= bounds.y_min and pos_y <= bounds.y_max
+end
+
+-- Get which Holy Mountain number (1-7) a position is in, or nil if not in any
+local function get_holy_mountain_at_position(pos_x, pos_y)
+    for hm_number = 1, 7 do
+        if is_in_holy_mountain(pos_x, pos_y, hm_number) then
+            return hm_number
+        end
+    end
+    return nil
+end
+
+-- Get the actual Holy Mountain number (1-7) based on Y position only
+-- This is used when we only have Y (e.g., from temple statue detection)
+-- Falls back to Y-range detection when X is unknown
+local function get_holy_mountain_number_from_y(pos_y)
+    -- Use Y ranges from the bounding boxes
+    if pos_y >= 1270 and pos_y <= 1525 then
+        return 1  -- First HM (after Coal Mines)
+    elseif pos_y >= 2800 and pos_y <= 3035 then
+        return 2  -- Second HM (after Snowy Depths)
+    elseif pos_y >= 4859 and pos_y <= 5070 then
+        return 3  -- Third HM (after Hiisi Base)
+    elseif pos_y >= 6400 and pos_y <= 6620 then
+        return 4  -- Fourth HM (after Underground Jungle)
+    elseif pos_y >= 8440 and pos_y <= 8660 then
+        return 5  -- Fifth HM (after The Vault)
+    elseif pos_y >= 10490 and pos_y <= 10720 then
+        return 6  -- Sixth HM (after Temple of the Art)
+    elseif pos_y >= 13040 and pos_y <= 13275 then
+        return 7  -- Seventh HM (after Laboratory)
+    else
+        return nil  -- Not in any known Holy Mountain Y range
+    end
 end
 
 -- ============================================================================
@@ -140,42 +210,43 @@ local function is_level_visited(level)
 end
 
 -- Mark a level as visited and trigger upgrade unlock if it's new
+-- This version takes the HM number directly (already determined by caller)
 -- NOTE: Unlocks are LOCAL per player, EXCEPT for holy mountain #7 which is shared
-local function visit_holy_mountain_level(level, pos_x, pos_y)
+local function visit_holy_mountain_level_direct(level, actual_hm_number)
     -- Skip if level too low (probably not a real holy mountain)
     if level < MIN_LEVEL_FOR_TRACKING then
         return false
     end
-    
+
     -- Check if this is a new level
     if is_level_visited(level) then
         print("[Survival] Holy Mountain level " .. level .. " already visited")
         return false
     end
-    
+
     -- Mark as visited
     state.visited_levels[level] = true
     state.holy_mountain_count = state.holy_mountain_count + 1
-    
+
     -- Update highest level
     if level > state.highest_level_reached then
         state.highest_level_reached = level
     end
-    
+
     -- Save to Globals for persistence
     save_visited_levels_to_globals()
-    
-    print("[Survival] NEW Holy Mountain reached! Level: " .. level .. 
-          " (Holy Mountain #" .. state.holy_mountain_count .. ")")
-    
-    -- Trigger upgrade unlock (LOCAL to this player)
-    trigger_upgrade_unlock(state.holy_mountain_count)
-    
+
+    print("[Survival] NEW Holy Mountain reached! Level: " .. level ..
+          " (Holy Mountain #" .. actual_hm_number .. ")")
+
+    -- Trigger upgrade unlock based on ACTUAL HM number (depth-based)
+    trigger_upgrade_unlock(actual_hm_number)
+
     -- ONLY sync Holy Mountain #7 to other players (shared unlock)
-    if state.holy_mountain_count >= 7 then
+    if actual_hm_number >= 7 then
         rpc.holy_mountain_7_reached()
     end
-    
+
     return true
 end
 
@@ -191,7 +262,8 @@ save_visited_levels_to_globals = function()
     GlobalsSetValue("survival_visited_hm_levels", levels_str)
     GlobalsSetValue("survival_highest_hm_level", tostring(state.highest_level_reached))
     GlobalsSetValue("survival_holy_mountain_count", tostring(state.holy_mountain_count))
-    
+    GlobalsSetValue("survival_base_portal_unlocked", state.base_portal_unlocked and "1" or "0")
+
     print("[Survival] Saved visited levels: " .. levels_str)
 end
 
@@ -204,7 +276,7 @@ load_visited_levels_from_globals = function()
     state.visited_levels = {}
     state.highest_level_reached = highest
     state.holy_mountain_count = count
-    
+
     if levels_str ~= "" then
         for level_str in string.gmatch(levels_str, "[^,]+") do
             local level = tonumber(level_str)
@@ -212,9 +284,11 @@ load_visited_levels_from_globals = function()
                 state.visited_levels[level] = true
             end
         end
-        print("[Survival] Loaded visited HM levels: " .. levels_str .. 
+        print("[Survival] Loaded visited HM levels: " .. levels_str ..
               " (highest: " .. highest .. ", count: " .. count .. ")")
     end
+
+    print("[Survival] Base portal unlocked: " .. tostring(state.base_portal_unlocked))
 end
 
 -- ============================================================================
@@ -226,13 +300,13 @@ end
 trigger_upgrade_unlock = function(holy_mountain_number)
     -- Determine what upgrade to unlock based on which holy mountain this is
     local upgrade_names = {
-        [1] = { name = "Kammi", desc = "Place or relocate your base!" },
-        [2] = { name = "Spell Pouch", desc = "Expand your spell inventory!" },
-        [3] = { name = "Vitality Blessing", desc = "Increase your max HP!" },
-        [4] = { name = "Gold Sense", desc = "Enemies drop more gold!" },
-        [5] = { name = "Guardian Angel", desc = "Better respawn protection!" },
-        [6] = { name = "Arcane Mastery", desc = "Boost wand capacity!" },
-        [7] = { name = "Soul Bond", desc = "Team revive unlocked for ALL players!" },
+        [1] = { name = "Digging Tool", desc = "Unlock digging tools to help you explore!" },
+        [2] = { name = "Homing Technology", desc = "Unlock homing and teleportation spells!" },
+        [3] = { name = "Room Clearing", desc = "Unlock powerful room-clearing spells!" },
+        [4] = { name = "Resistances", desc = "Unlock immunity perks!" },
+        [5] = { name = "Wand Building", desc = "Unlock wand-enhancing spells!" },
+        [6] = { name = "Wand Upgrades", desc = "Unlock wand-focused perks!" },
+        [7] = { name = "Base Portal", desc = "Base portal unlocked for ALL players!" },
     }
     
     local unlock_info = upgrade_names[holy_mountain_number]
@@ -249,7 +323,12 @@ trigger_upgrade_unlock = function(holy_mountain_number)
         if base_upgrades_module and base_upgrades_module.on_holy_mountain_reached then
             base_upgrades_module.on_holy_mountain_reached(holy_mountain_number)
         end
-        
+
+        -- Special handling for Holy Mountain 7 - unlock base portal for ALL players
+        if holy_mountain_number >= 7 then
+            unlock_base_portal()
+        end
+
         GamePrint("Holy Mountain #" .. holy_mountain_number .. ": " .. unlock_info.name .. " - " .. unlock_info.desc)
     end
 end
@@ -272,6 +351,87 @@ hide_upgrade_notification = function()
 end
 
 -- ============================================================================
+-- BASE PORTAL SYSTEM
+-- ============================================================================
+
+-- Spawn the base portal 100px above the base center
+spawn_base_portal = function()
+    -- Only spawn if base exists
+    if not kammi_house or not kammi_house.is_placed() then
+        print("[Survival] Cannot spawn base portal - no base placed")
+        return false
+    end
+
+    -- Get base position
+    local base_pos = kammi_house.get_position()
+    if not base_pos then
+        print("[Survival] Cannot spawn base portal - no base position")
+        return false
+    end
+
+    -- Destroy existing portal if it exists
+    destroy_base_portal()
+
+    -- Spawn portal 100px above base center
+    local portal_x = base_pos.x
+    local portal_y = base_pos.y - 100
+
+    local portal_entity = EntityLoad("mods/quant.ew/files/system/survival/entities/portal_base.xml", portal_x, portal_y)
+    if portal_entity and portal_entity ~= 0 then
+        -- Tag it for tracking
+        EntityAddTag(portal_entity, "survival_base_portal")
+
+        -- Store the entity ID
+        state.base_portal_entity = portal_entity
+
+        print("[Survival] Base portal spawned at " .. portal_x .. ", " .. portal_y)
+        return true
+    end
+
+    print("[Survival] Failed to spawn base portal")
+    return false
+end
+
+-- Destroy the current base portal
+destroy_base_portal = function()
+    if state.base_portal_entity and EntityGetIsAlive(state.base_portal_entity) then
+        EntityKill(state.base_portal_entity)
+        print("[Survival] Base portal destroyed")
+    end
+    state.base_portal_entity = nil
+end
+
+-- Check if base portal should exist and spawn/destroy accordingly
+-- force_respawn: if true, destroys existing portal and spawns a new one (for relocation)
+update_base_portal = function(force_respawn)
+    if state.base_portal_unlocked then
+        if force_respawn then
+            -- Force respawn - destroy old and create new
+            destroy_base_portal()
+            spawn_base_portal()
+        elseif not (state.base_portal_entity and EntityGetIsAlive(state.base_portal_entity)) then
+            -- Portal should exist but doesn't - spawn it
+            spawn_base_portal()
+        end
+    else
+        -- Portal should not exist - destroy if present
+        destroy_base_portal()
+    end
+end
+
+-- Unlock the base portal (called when HM7 is reached)
+unlock_base_portal = function()
+    if not state.base_portal_unlocked then
+        state.base_portal_unlocked = true
+        GlobalsSetValue("survival_base_portal_unlocked", "1")
+        print("[Survival] Base portal unlocked!")
+
+        -- Spawn the portal
+        update_base_portal()
+    end
+end
+
+-- ============================================================================
 -- STATUE DETECTION AND SPAWNING
 -- ============================================================================
 
@@ -284,6 +444,9 @@ local function get_position_key(x, y)
 end
 
 -- Scan the world for temple_statue_01 entities and spawn our upgrade statues nearby
+-- Track which HMs we've already triggered (separate from visited_levels for statue-less HMs)
+local triggered_hms = {}
+
 local function scan_and_spawn_upgrade_statues()
     local current_frame = GameGetFrameNum()
     
@@ -292,6 +455,67 @@ local function scan_and_spawn_upgrade_statues()
         return
     end
     last_scan_frame = current_frame
+    
+    -- Get player position for HM detection
+    local player = ctx.my_player and ctx.my_player.entity
+    local px, py = nil, nil
+    if player and EntityGetIsAlive(player) then
+        px, py = EntityGetTransform(player)
+    end
+    
+    -- DIRECT PLAYER POSITION CHECK: Detect if player is in any Holy Mountain
+    -- This works even if there's no temple statue (like HM7 which is different)
+    if px and py then
+        local player_hm = get_holy_mountain_at_position(px, py)
+        if player_hm and not triggered_hms[player_hm] then
+            triggered_hms[player_hm] = true
+            local hm_level = calculate_holy_mountain_level(py)
+            
+            print("[Survival] Player detected in Holy Mountain #" .. player_hm .. 
+                  " at position " .. px .. "," .. py .. " (level " .. hm_level .. ")")
+            
+            -- For HM7, spawn the statue at a fixed position (no temple_statue_01 there)
+            if player_hm == 7 then
+                local hm7_statue_x = 2211
+                local hm7_statue_y = 13155
+                local pos_key = get_position_key(hm7_statue_x, hm7_statue_y)
+                
+                if not state.spawned_upgrade_statues[pos_key] then
+                    local upgrade_statue = EntityLoad("data/entities/props/furniture_castle_statue.xml", hm7_statue_x, hm7_statue_y)
+                    
+                    if upgrade_statue and upgrade_statue ~= 0 then
+                        EntityAddTag(upgrade_statue, "survival_upgrade_statue")
+                        
+                        local damage_model = EntityGetFirstComponentIncludingDisabled(upgrade_statue, "DamageModelComponent")
+                        if damage_model then
+                            ComponentSetValue2(damage_model, "max_hp", 50000)
+                            ComponentSetValue2(damage_model, "hp", 50000)
+                        end
+                        
+                        state.spawned_upgrade_statues[pos_key] = {
+                            entity = upgrade_statue,
+                            x = hm7_statue_x,
+                            y = hm7_statue_y,
+                            level = hm_level,
+                            hm_number = 7,
+                        }
+                        
+                        -- Track as last holy mountain for respawn
+                        state.last_holy_mountain = { x = hm7_statue_x, y = hm7_statue_y - 20 }
+                        GlobalsSetValue("survival_last_holy_mountain_x", tostring(hm7_statue_x))
+                        GlobalsSetValue("survival_last_holy_mountain_y", tostring(hm7_statue_y - 20))
+                        
+                        print("[Survival] HM7 upgrade statue spawned at fixed position " .. hm7_statue_x .. ", " .. hm7_statue_y)
+                    end
+                end
+            end
+            
+            -- Trigger unlock for this HM
+            if not is_level_visited(hm_level) then
+                visit_holy_mountain_level_direct(hm_level, player_hm)
+            end
+        end
+    end
     
     -- Get all temple statue entities in the world
     -- temple_statue_01 is the LEFT statue in Holy Mountains
@@ -312,13 +536,23 @@ local function scan_and_spawn_upgrade_statues()
                 -- Mark as processed
                 state.processed_statues[entity] = true
                 
-                -- Calculate holy mountain level from Y position
+                -- Calculate holy mountain level from Y position (for internal tracking)
                 local hm_level = calculate_holy_mountain_level(sy)
+                
+                -- Determine which Holy Mountain this is using bounding boxes
+                -- Use player position if available (more accurate), otherwise use statue position
+                local detect_x = px or sx
+                local detect_y = py or sy
+                local actual_hm = get_holy_mountain_at_position(detect_x, detect_y)
+                if not actual_hm then
+                    -- Fallback to Y-only detection using statue position
+                    actual_hm = get_holy_mountain_number_from_y(sy)
+                end
                 
                 -- Check if we already spawned an upgrade statue near this position
                 local pos_key = get_position_key(sx, sy)
                 if not state.spawned_upgrade_statues[pos_key] then
-                    -- Spawn our upgrade statue to the right
+                    -- Spawn our upgrade statue to the right of the temple statue
                     local spawn_x = sx + STATUE_OFFSET_X
                     local spawn_y = sy + STATUE_OFFSET_Y
                     
@@ -341,6 +575,7 @@ local function scan_and_spawn_upgrade_statues()
                             x = spawn_x,
                             y = spawn_y,
                             level = hm_level,
+                            hm_number = actual_hm,
                         }
                         
                         -- Track this as the last visited Holy Mountain (for fallback respawn)
@@ -349,11 +584,17 @@ local function scan_and_spawn_upgrade_statues()
                         GlobalsSetValue("survival_last_holy_mountain_x", tostring(sx))
                         GlobalsSetValue("survival_last_holy_mountain_y", tostring(sy - 20))
                         
-                        print("[Survival] Holy Mountain upgrade statue spawned at " .. spawn_x .. ", " .. spawn_y .. 
-                              " (level " .. hm_level .. ", near temple statue at " .. sx .. ", " .. sy .. ")")
-                        
+                        print("[Survival] Holy Mountain upgrade statue spawned at " .. spawn_x .. ", " .. spawn_y ..
+                              " (statue Y=" .. sy .. ", HM#" .. tostring(actual_hm) .. ", level " .. hm_level .. 
+                              ", player at " .. tostring(px) .. "," .. tostring(py) .. ")")
+
                         -- Check if this is a NEW holy mountain level and trigger upgrade unlock
-                        visit_holy_mountain_level(hm_level, sx, sy)
+                        -- Pass the ACTUAL HM number directly instead of relying on position detection
+                        if actual_hm then
+                            visit_holy_mountain_level_direct(hm_level, actual_hm)
+                        else
+                            print("[Survival] WARNING: Could not determine HM number for statue at " .. sx .. "," .. sy)
+                        end
                     end
                 end
             end
@@ -533,27 +774,29 @@ local function render_upgrade_notification()
     
     local screen_w, screen_h = GuiGetScreenDimensions(notification_gui)
     
-    -- Main title text (large, centered)
+    -- Main title text (centered)
     local title = state.notification_text
-    local title_w, title_h = GuiGetTextDimensions(notification_gui, title, 2)  -- Scale 2 for larger text
-    
+    local title_w, title_h = GuiGetTextDimensions(notification_gui, title)  -- Normal size
+
     -- Calculate vertical position (upper-center of screen)
     local title_y = screen_h * 0.25
-    
+
     -- Subtitle text
     local subtitle = state.notification_subtext
     local subtitle_w, subtitle_h = GuiGetTextDimensions(notification_gui, subtitle)
-    
-    -- Calculate horizontal positions
+
+    -- Calculate horizontal positions (centered)
     local title_x = (screen_w - title_w) / 2
     local subtitle_x = (screen_w - subtitle_w) / 2
-    local subtitle_y = title_y + title_h + 8
-    
-    -- Background panel
-    local panel_w = math.max(title_w, subtitle_w) + 30
-    local panel_h = title_h + subtitle_h + 24
+    local subtitle_y = title_y + title_h + 6  -- Reduced gap
+
+    -- Background panel (more compact sizing)
+    local content_width = math.max(title_w, subtitle_w)
+    local content_height = title_h + subtitle_h + 6  -- Reduced height
+    local panel_w = content_width + 20  -- Reduced padding
+    local panel_h = content_height + 16  -- Reduced padding
     local panel_x = (screen_w - panel_w) / 2
-    local panel_y = title_y - 8
+    local panel_y = title_y - 6  -- Adjusted position
     
     -- Draw background with alpha
     GuiZSetForNextWidget(notification_gui, -100)
@@ -650,13 +893,13 @@ function holy_mountain_upgrades.on_world_update()
     -- Scan for temple statues and spawn upgrade statues near them
     -- This works regardless of how the player entered the Holy Mountain
     scan_and_spawn_upgrade_statues()
-    
+
     -- Check proximity to any upgrade statue for prompt
     check_proximity_and_prompt()
-    
+
     -- Check for interaction
     holy_mountain_upgrades.check_interaction()
-    
+
     -- Check for item deposits near any upgrade statue (uses larger distance than prompt)
     -- The deposit zone is to the LEFT of the statue (the water pool area)
     -- But NOT so far left that it grabs perk altar items
@@ -669,6 +912,9 @@ function holy_mountain_upgrades.on_world_update()
             base_storage.check_for_deposits_at_position(deposit_pos, { w = 150, h = 200, offset_x = -50, offset_y = 50 })
         end
     end
+
+    -- Update base portal (spawn/destroy as needed)
+    update_base_portal()
 end
 
 -- Render function (called from survival.lua on_world_update)
@@ -703,6 +949,14 @@ function holy_mountain_upgrades.load_checkpoint_from_globals()
     
     -- Also load visited levels
     load_visited_levels_from_globals()
+
+    -- Load base portal state
+    state.base_portal_unlocked = GlobalsGetValue("survival_base_portal_unlocked", "0") == "1"
+
+    -- Spawn portal if it should exist
+    if state.base_portal_unlocked then
+        update_base_portal()
+    end
 end
 
 -- ============================================================================
@@ -739,6 +993,15 @@ function holy_mountain_upgrades.show_notification(title, subtitle)
     show_upgrade_notification(title, subtitle)
 end
 
+-- Handle base relocation - update portal position
+function holy_mountain_upgrades.on_base_relocated()
+    if state.base_portal_unlocked then
+        -- Force respawn portal at new base location (destroys old, spawns new)
+        print("[Survival] Base relocated - moving portal to new location")
+        update_base_portal(true)  -- force_respawn = true
+    end
+end
+
 -- ============================================================================
 -- RPC FUNCTIONS (Network sync)
 -- ============================================================================
@@ -752,17 +1015,20 @@ function rpc.holy_mountain_7_reached()
         -- Another player reached the 7th holy mountain - unlock for everyone!
         local player_data = ctx.players[ctx.rpc_peer_id]
         local player_name = player_data and player_data.name or "Player"
-        
+
         -- Notify base_upgrades about the shared tier 7 unlock
         if base_upgrades_module and base_upgrades_module.on_tier_7_shared_unlock then
             base_upgrades_module.on_tier_7_shared_unlock()
         end
-        
+
+        -- Unlock base portal for all players
+        unlock_base_portal()
+
         -- Show notification
-        show_upgrade_notification("TEAM UPGRADE UNLOCKED", "Soul Bond - " .. player_name .. " reached HM7!")
-        
-        GamePrint(player_name .. " reached Holy Mountain #7 - Team upgrade unlocked!")
-        print("[Survival] RPC: " .. player_name .. " reached HM7 - shared unlock activated")
+        show_upgrade_notification("TEAM UPGRADE UNLOCKED", "Base Portal - " .. player_name .. " reached HM7!")
+
+        GamePrint(player_name .. " reached Holy Mountain #7 - Base portal unlocked!")
+        print("[Survival] RPC: " .. player_name .. " reached HM7 - base portal unlocked")
     end
 end
 
@@ -781,13 +1047,17 @@ function rpc.sync_tier_7(is_unlocked)
     if ctx.rpc_peer_id == ctx.my_id then
         return  -- Don't process our own messages
     end
-    
+
     if is_unlocked then
         -- Activate shared tier 7 unlock
         if base_upgrades_module and base_upgrades_module.on_tier_7_shared_unlock then
             base_upgrades_module.on_tier_7_shared_unlock()
         end
-        print("[Survival] Synced tier 7 shared unlock from host")
+
+        -- Also unlock base portal for late joiners
+        unlock_base_portal()
+
+        print("[Survival] Synced tier 7 shared unlock from host - base portal unlocked")
     end
 end
 

@@ -43,6 +43,7 @@ local dropped_backpack = nil
 local base_storage = nil
 local base_upgrades = nil
 local holy_mountain_upgrades = nil
+local upgrade_rewards = nil
 
 -- Survival mode state
 local survival_state = {
@@ -84,6 +85,7 @@ function module.on_late_init()
     base_storage = dofile_once("mods/quant.ew/files/system/survival/base_storage.lua")
     base_upgrades = dofile_once("mods/quant.ew/files/system/survival/base_upgrades.lua")
     holy_mountain_upgrades = dofile_once("mods/quant.ew/files/system/survival/holy_mountain_upgrades.lua")
+    upgrade_rewards = dofile_once("mods/quant.ew/files/system/survival/upgrade_rewards.lua")
     
     -- Pass module references (CrossCall doesn't return values in EW)
     if base_storage and kammi_house then
@@ -127,6 +129,16 @@ function module.on_late_init()
     -- Initialize base upgrades (loads tier from persistence)
     if base_upgrades then
         base_upgrades.initialize()
+    end
+    
+    -- Wire up upgrade_rewards to base_storage
+    if upgrade_rewards and base_storage then
+        base_storage.set_upgrade_rewards(upgrade_rewards)
+    end
+    
+    -- Initialize upgrade rewards (loads choices from persistence)
+    if upgrade_rewards then
+        upgrade_rewards.initialize()
     end
     
     print("[Survival] Survival mode initialized")
@@ -936,6 +948,11 @@ function module.on_world_update()
         holy_mountain_upgrades.on_world_update()
         holy_mountain_upgrades.render()
     end
+    
+    -- Upgrade rewards: render selection UI (if open)
+    if upgrade_rewards then
+        upgrade_rewards.render()
+    end
 end
 
 -- Returns true if an interaction was triggered
@@ -1009,14 +1026,19 @@ end)
 -- Allow kammi_house to notify about base relocation
 util.add_cross_call("survival_base_relocated", function(new_x, new_y, old_x, old_y)
     print("[Survival] Base relocated from " .. old_x .. "," .. old_y .. " to " .. new_x .. "," .. new_y)
-    
+
     -- Update spawn point to new location
-    survival_state.spawn_point = { 
-        x = new_x + INTERIOR_OFFSET_X, 
-        y = new_y + INTERIOR_OFFSET_Y 
+    survival_state.spawn_point = {
+        x = new_x + INTERIOR_OFFSET_X,
+        y = new_y + INTERIOR_OFFSET_Y
     }
-    
+
     print("[Survival] New spawn point: " .. survival_state.spawn_point.x .. ", " .. survival_state.spawn_point.y)
+
+    -- Update base portal position if it exists
+    if holy_mountain_upgrades and holy_mountain_upgrades.on_base_relocated then
+        holy_mountain_upgrades.on_base_relocated()
+    end
 end)
 
 -- Check if survival mode is active

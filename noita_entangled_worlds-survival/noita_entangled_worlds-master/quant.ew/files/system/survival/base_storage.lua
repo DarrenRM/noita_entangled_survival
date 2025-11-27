@@ -16,6 +16,7 @@ local base_storage = {}
 local kammi_house = nil
 local base_upgrades = nil
 local dropped_backpack_module = nil  -- Reference to dropped_backpack for side-by-side UI
+local upgrade_rewards = nil  -- Reference to upgrade_rewards for selection UI
 
 -- Storage state (persists per session, synced across players)
 -- MUST be defined before functions that use it
@@ -118,6 +119,10 @@ end
 
 function base_storage.set_dropped_backpack(db)
     dropped_backpack_module = db
+end
+
+function base_storage.set_upgrade_rewards(ur)
+    upgrade_rewards = ur
 end
 
 -- Initialize storage (load from persistence or request sync)
@@ -981,10 +986,10 @@ function base_storage.open()
     if ui_open then
         return
     end
-    
+
     -- Verbose logging removed
     ui_open = true
-    
+
     if not gui then
         gui = GuiCreate()
     end
@@ -1127,110 +1132,214 @@ function base_storage.render_ui()
     
     -- ========================================
     -- UPGRADES SECTION (Right side)
+    -- Shows only upgrades that are NOT yet chosen
+    -- Hidden when all upgrades have been chosen
     -- ========================================
     local upgrade_x = inv_x + inventory_grid_w + section_gap
     local upgrade_label_y = panel_y + header_h
     local upgrade_grid_y = upgrade_label_y + label_h
-    
-    -- "Upgrades" label
-    GuiZSetForNextWidget(gui, -101)
-    GuiText(gui, upgrade_x, upgrade_label_y, "Upgrades")
-    
+
+    local upgrades_section_rendered = false
+    local explainer_y = 0  -- Initialize explainer_y
+
     -- Track if upgrade is locked for tooltip display
     local hovered_upgrade_locked = false
     local hovered_upgrade_locked_reason = nil
-    
-    -- Render 1x6 upgrade grid (one upgrade per holy mountain, except HM7)
+
+    -- First, collect upgrades that should be shown (not yet chosen)
     local UPGRADES = base_upgrades and base_upgrades.get_upgrades() or {}
-    local upgrade_slot_index = 0
-    for row = 0, UPGRADE_ROWS - 1 do
-        for col = 0, UPGRADE_COLS - 1 do
-            local sx = upgrade_x + col * (SLOT_SIZE + UPGRADE_SLOT_PADDING)
-            local sy = upgrade_grid_y + row * (SLOT_SIZE + UPGRADE_SLOT_PADDING)
-            
-            local widget_id = 5000 + row * UPGRADE_COLS + col
-            upgrade_slot_index = upgrade_slot_index + 1
-            
-            local upgrade = UPGRADES[upgrade_slot_index]
-            
-            if upgrade then
-                -- Check if upgrade is unlocked
-                local is_unlocked = base_upgrades and base_upgrades.is_upgrade_unlocked(upgrade) or false
-                
-                if is_unlocked then
-                    -- UNLOCKED: Clickable upgrade slot (same style as inventory)
-                    local clicked = GuiImageButton(gui, widget_id, sx, sy, "", "data/ui_gfx/inventory/inventory_box.png")
-                    local _, _, hovered, bx, by, bw, bh = GuiGetPreviousWidgetInfo(gui)
-                    
-                    -- Show upgrade icon (full brightness, centered)
-                    local icon_path = upgrade.icon or "data/ui_gfx/gun_actions/unidentified.png"
-                    local icon_w, icon_h = GuiGetImageDimensions(gui, icon_path, 1)
-                    local icon_x = bx + (bw / 2) - (icon_w / 2)
-                    local icon_y = by + (bh / 2) - (icon_h / 2)
-                    
-                    GuiZSetForNextWidget(gui, -10)
-                    GuiImage(gui, widget_id + 500, icon_x, icon_y, icon_path, 1, 1, 1)
-                    
-                    if clicked then
-                        -- Delegate to base_upgrades module
-                        if base_upgrades then
-                            base_upgrades.purchase(upgrade)
-                        end
-                        base_storage.close()
-                        return
-                    end
-                    
-                    -- Track hovered upgrade for tooltip
-                    if hovered then
-                        hovered_upgrade = upgrade
-                        hovered_upgrade_locked = false
-                    end
-                else
-                    -- LOCKED: Greyed out slot (same style as inventory, dimmed)
-                    GuiColorSetForNextWidget(gui, 0.5, 0.5, 0.5, 0.7)
-                    GuiImage(gui, widget_id, sx, sy, "data/ui_gfx/inventory/inventory_box.png", 0.5, 1, 1)
-                    local _, _, hovered, bx, by, bw, bh = GuiGetPreviousWidgetInfo(gui)
-                    
-                    -- Show upgrade icon (dimmed, centered)
-                    local icon_path = upgrade.icon or "data/ui_gfx/gun_actions/unidentified.png"
-                    local icon_w, icon_h = GuiGetImageDimensions(gui, icon_path, 1)
-                    local icon_x = bx + (bw / 2) - (icon_w / 2)
-                    local icon_y = by + (bh / 2) - (icon_h / 2)
-                    
-                    GuiZSetForNextWidget(gui, -10)
-                    GuiColorSetForNextWidget(gui, 0.4, 0.4, 0.4, 0.6)
-                    GuiImage(gui, widget_id + 500, icon_x, icon_y, icon_path, 0.5, 1, 1)
-                    
-                    -- Track hovered locked upgrade for tooltip
-                    if hovered then
-                        hovered_upgrade = upgrade
-                        hovered_upgrade_locked = true
-                        hovered_upgrade_locked_reason = "Reach deeper to unlock"
-                    end
-                end
-            else
-                -- Empty upgrade slot (no upgrade defined) - dimmed appearance
-                GuiImage(gui, widget_id, sx, sy, "data/ui_gfx/inventory/inventory_box.png", 0.3, 1, 1)
+    local upgrades_to_show = {}
+    local chosen_upgrades = {}  -- For the Upgrade Store section
+
+    for i, upgrade in ipairs(UPGRADES) do
+        local tier = upgrade.tier or i
+        local has_chosen = upgrade_rewards and upgrade_rewards.has_chosen(tier) or false
+
+        if has_chosen then
+            -- This upgrade was chosen - only spells go to Upgrade Store for rebuying
+            local chosen = upgrade_rewards.get_chosen(tier)
+            if chosen and chosen.type == "spell" then
+                table.insert(chosen_upgrades, {
+                    upgrade = upgrade,
+                    tier = tier,
+                    chosen = chosen
+                })
             end
+            -- Perks are hidden after being chosen (not added to any section)
+        else
+            -- Not chosen yet - show in Upgrades section
+            table.insert(upgrades_to_show, {
+                upgrade = upgrade,
+                tier = tier
+            })
         end
     end
-    
+
+    -- Only render upgrades section if there are upgrades to show
+    if #upgrades_to_show > 0 then
+        upgrades_section_rendered = true
+
+        -- "Upgrades" label
+        GuiZSetForNextWidget(gui, -101)
+        GuiText(gui, upgrade_x, upgrade_label_y, "Upgrades")
+
+        -- Render upgrades that are NOT yet chosen
+        local displayed_upgrade_count = 0
+        for col, upgrade_data in ipairs(upgrades_to_show) do
+        local sx = upgrade_x + (col - 1) * (SLOT_SIZE + UPGRADE_SLOT_PADDING)
+        local sy = upgrade_grid_y
+        
+        local widget_id = 5000 + col
+        local upgrade = upgrade_data.upgrade
+        local tier = upgrade_data.tier
+        
+        -- Check if upgrade is unlocked
+        local is_unlocked = base_upgrades and base_upgrades.is_upgrade_unlocked(upgrade) or false
+        
+        if is_unlocked then
+            -- UNLOCKED but not yet chosen: Click to open selection
+            local clicked = GuiImageButton(gui, widget_id, sx, sy, "", "data/ui_gfx/inventory/inventory_box.png")
+            local _, _, hovered, bx, by, bw, bh = GuiGetPreviousWidgetInfo(gui)
+            
+            -- Show upgrade icon
+            local icon_path = upgrade.icon or "data/ui_gfx/gun_actions/unidentified.png"
+            local icon_w, icon_h = GuiGetImageDimensions(gui, icon_path, 1)
+            local icon_x = bx + (bw / 2) - (icon_w / 2)
+            local icon_y = by + (bh / 2) - (icon_h / 2)
+            
+            GuiZSetForNextWidget(gui, -10)
+            GuiImage(gui, widget_id + 500, icon_x, icon_y, icon_path, 1, 1, 1)
+            
+            if clicked then
+                -- Open selection UI for first-time choice
+                if upgrade_rewards then
+                    base_storage.close()
+                    upgrade_rewards.open_selection(tier)
+                end
+                return
+            end
+            
+            -- Track hovered upgrade for tooltip
+            if hovered then
+                hovered_upgrade = upgrade
+                hovered_upgrade_locked = false
+                hovered_upgrade.chosen = nil
+            end
+        else
+            -- LOCKED: Greyed out slot
+            GuiColorSetForNextWidget(gui, 0.5, 0.5, 0.5, 0.7)
+            GuiImage(gui, widget_id, sx, sy, "data/ui_gfx/inventory/inventory_box.png", 0.5, 1, 1)
+            local _, _, hovered, bx, by, bw, bh = GuiGetPreviousWidgetInfo(gui)
+            
+            -- Show upgrade icon (dimmed)
+            local icon_path = upgrade.icon or "data/ui_gfx/gun_actions/unidentified.png"
+            local icon_w, icon_h = GuiGetImageDimensions(gui, icon_path, 1)
+            local icon_x = bx + (bw / 2) - (icon_w / 2)
+            local icon_y = by + (bh / 2) - (icon_h / 2)
+            
+            GuiZSetForNextWidget(gui, -10)
+            GuiColorSetForNextWidget(gui, 0.4, 0.4, 0.4, 0.6)
+            GuiImage(gui, widget_id + 500, icon_x, icon_y, icon_path, 0.5, 1, 1)
+            
+            -- Track hovered locked upgrade for tooltip
+            if hovered then
+                hovered_upgrade = upgrade
+                hovered_upgrade_locked = true
+                hovered_upgrade_locked_reason = "Reach deeper to unlock"
+            end
+        end
+        
+            displayed_upgrade_count = displayed_upgrade_count + 1
+        end
+
+        -- Explainer text below upgrade grid (right side) - only if upgrades section rendered
+        explainer_y = upgrade_grid_y + upgrade_grid_h + 3
+        GuiColorSetForNextWidget(gui, 0.6, 0.6, 0.6, 1)
+        GuiZSetForNextWidget(gui, -101)
+        GuiText(gui, upgrade_x, explainer_y, "Reach deeper to unlock upgrades.")
+    else
+        -- No upgrades section rendered, start upgrade store at header position
+        explainer_y = upgrade_label_y
+    end
+
     -- Explainer text below inventory grid (left side)
     local inv_explainer_y = inv_grid_y + inventory_grid_h + 3
     GuiColorSetForNextWidget(gui, 0.6, 0.6, 0.6, 1)
     GuiZSetForNextWidget(gui, -101)
     GuiText(gui, inv_x, inv_explainer_y, "Drop Items to Store")
+
+    -- Track current Y position for sections below
+    local current_section_y = explainer_y + 15
     
-    -- Explainer text below upgrade grid (right side)
-    local explainer_y = upgrade_grid_y + upgrade_grid_h + 3
-    GuiColorSetForNextWidget(gui, 0.6, 0.6, 0.6, 1)
-    GuiZSetForNextWidget(gui, -101)
-    GuiText(gui, upgrade_x, explainer_y, "Reach deeper to unlock upgrades.")
+    -- ========================================
+    -- UPGRADE STORE SECTION (items player has chosen - rebuy for 100g)
+    -- Only shown if player has made at least one choice
+    -- ========================================
+    if #chosen_upgrades > 0 then
+        local store_label_y = current_section_y
+        local store_grid_y = store_label_y + label_h
+        
+        -- "Upgrade Store" label
+        GuiZSetForNextWidget(gui, -101)
+        GuiText(gui, upgrade_x, store_label_y, "Upgrade Store")
+        
+        -- Render chosen upgrades in a row
+        for col, chosen_data in ipairs(chosen_upgrades) do
+            local sx = upgrade_x + (col - 1) * (SLOT_SIZE + UPGRADE_SLOT_PADDING)
+            local sy = store_grid_y
+            
+            local widget_id = 5500 + col
+            local tier = chosen_data.tier
+            local chosen = chosen_data.chosen
+            
+            -- Clickable slot for rebuy
+            local clicked = GuiImageButton(gui, widget_id, sx, sy, "", "data/ui_gfx/inventory/inventory_box.png")
+            local _, _, hovered, bx, by, bw, bh = GuiGetPreviousWidgetInfo(gui)
+            
+            -- Show the chosen item's icon
+            local icon_path = "data/ui_gfx/gun_actions/unidentified.png"
+            if chosen and chosen.type == "spell" then
+                init_spell_lookup()
+                local info = spell_lookup[chosen.id]
+                if info and info.icon then
+                    icon_path = info.icon
+                end
+            end
+            
+            local icon_w, icon_h = GuiGetImageDimensions(gui, icon_path, 1)
+            local icon_x = bx + (bw / 2) - (icon_w / 2)
+            local icon_y = by + (bh / 2) - (icon_h / 2)
+            
+            GuiZSetForNextWidget(gui, -10)
+            GuiImage(gui, widget_id + 500, icon_x, icon_y, icon_path, 1, 1, 1)
+            
+            if clicked then
+                -- Rebuy the chosen reward for 100g
+                if upgrade_rewards then
+                    upgrade_rewards.rebuy(tier)
+                end
+            end
+            
+            -- Track hovered for tooltip
+            if hovered then
+                -- Create a fake upgrade object for tooltip
+                hovered_upgrade = {
+                    name = chosen.id,
+                    description = "Rebuy your chosen reward",
+                    chosen = chosen
+                }
+                hovered_upgrade_locked = false
+            end
+        end
+        
+        -- Update current Y for next section
+        current_section_y = store_grid_y + SLOT_SIZE + 10
+    end
     
     -- ========================================
     -- RELOCATE SECTION (1x1 Kammi - always unlocked)
     -- ========================================
-    local relocate_label_y = explainer_y + 20
+    local relocate_label_y = current_section_y
     local relocate_grid_y = relocate_label_y + label_h
     
     -- "Relocate" label
@@ -1302,6 +1411,9 @@ function base_storage.render_ui()
         GuiLayoutBeginHorizontal(gui, tooltip_x, tooltip_y, true)
         GuiLayoutBeginVertical(gui, 0, 0)
         
+        -- Check if already chosen for this tier
+        local has_chosen = hovered_upgrade.chosen ~= nil
+        
         -- Upgrade name (uppercase) - grey if locked
         if hovered_upgrade_locked then
             GuiColorSetForNextWidget(gui, 0.5, 0.5, 0.5, 1)
@@ -1309,10 +1421,34 @@ function base_storage.render_ui()
             GuiColorSetForNextWidget(gui, 1, 1, 1, 1)
         end
         GuiZSetForNextWidget(gui, -201)
-        GuiText(gui, 0, 0, hovered_upgrade.name:upper())
+        
+        -- Show different name if already chosen
+        if has_chosen then
+            -- Show the chosen item name
+            local chosen_name = hovered_upgrade.chosen.id
+            if hovered_upgrade.chosen.type == "spell" then
+                init_spell_lookup()
+                local info = spell_lookup[hovered_upgrade.chosen.id]
+                if info and info.name then
+                    chosen_name = GameTextGetTranslatedOrNot(info.name)
+                end
+            end
+            GuiText(gui, 0, 0, chosen_name:upper())
+        else
+            GuiText(gui, 0, 0, hovered_upgrade.name:upper())
+        end
         
         -- Description
-        if hovered_upgrade.description and hovered_upgrade.description ~= "" then
+        local desc_to_show = hovered_upgrade.description
+        if has_chosen and hovered_upgrade.chosen.type == "spell" then
+            init_spell_lookup()
+            local info = spell_lookup[hovered_upgrade.chosen.id]
+            if info and info.description then
+                desc_to_show = GameTextGetTranslatedOrNot(info.description)
+            end
+        end
+        
+        if desc_to_show and desc_to_show ~= "" then
             GuiZSetForNextWidget(gui, -201)
             GuiText(gui, 0, -4, " ")
             if hovered_upgrade_locked then
@@ -1321,7 +1457,7 @@ function base_storage.render_ui()
                 GuiColorSetForNextWidget(gui, 0.7, 0.7, 0.7, 1)
             end
             GuiZSetForNextWidget(gui, -201)
-            GuiText(gui, 0, 0, hovered_upgrade.description)
+            GuiText(gui, 0, 0, desc_to_show)
         end
         
         -- Cost or Locked status
@@ -1332,20 +1468,32 @@ function base_storage.render_ui()
             GuiColorSetForNextWidget(gui, 0.8, 0.4, 0.2, 1)
             GuiZSetForNextWidget(gui, -201)
             GuiText(gui, 0, 0, hovered_upgrade_locked_reason or "Reach deeper to unlock")
-        elseif hovered_upgrade.cost == 0 then
-            GuiColorSetForNextWidget(gui, 0.5, 1, 0.5, 1)  -- Green for free
-            gui_text_shadow(0, 0, "Cost: FREE")
+        elseif hovered_upgrade.id == "relocate_kammi" then
+            -- Show purchase cost for relocate upgrade
+            gui_text_shadow(0, 0, "Cost: 350g")
+        elseif has_chosen then
+            -- Show rebuy cost
+            gui_text_shadow(0, 0, "Rebuy: 100g")
         else
-            gui_text_shadow(0, 0, "Cost: " .. hovered_upgrade.cost .. "g")
+            -- Show "Click to choose"
+            GuiColorSetForNextWidget(gui, 0.5, 1, 0.5, 1)
+            GuiZSetForNextWidget(gui, -201)
+            GuiText(gui, 0, 0, "Click to choose reward")
         end
-        
-        -- Click to purchase (only if unlocked)
+
+        -- Click action hint (only if unlocked)
         if not hovered_upgrade_locked then
             GuiZSetForNextWidget(gui, -201)
             GuiText(gui, 0, -4, " ")
             GuiColorSetForNextWidget(gui, 0.6, 0.6, 0.6, 1)
             GuiZSetForNextWidget(gui, -201)
-            GuiText(gui, 0, 0, "Click to purchase")
+            if hovered_upgrade.id == "relocate_kammi" then
+                GuiText(gui, 0, 0, "Click to purchase")
+            elseif has_chosen then
+                GuiText(gui, 0, 0, "Click to rebuy")
+            else
+                GuiText(gui, 0, 0, "Choose 1 of 3 options")
+            end
         end
         
         GuiLayoutEnd(gui)

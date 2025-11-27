@@ -37,31 +37,64 @@ end
 -- TIER TRACKING (LOCAL per player, except tier 7)
 -- ============================================================================
 
--- Current unlocked tier for THIS player (updated when they reach holy mountains)
-local unlocked_tier = 0
+-- Track which specific tiers have been unlocked (NOT sequential - based on actual HM visited)
+-- Format: { [tier] = true } for each unlocked tier
+local unlocked_tiers = {}
 
 -- Track if tier 7 was unlocked by ANY player (shared unlock)
 local tier_7_shared_unlocked = false
 
--- Save/load tier to Globals for persistence
+-- Save/load tiers to Globals for persistence
 local function save_tier_to_globals()
-    GlobalsSetValue("survival_upgrade_tier", tostring(unlocked_tier))
+    -- Serialize unlocked_tiers to comma-separated string
+    local tiers = {}
+    for tier, _ in pairs(unlocked_tiers) do
+        table.insert(tiers, tostring(tier))
+    end
+    local tiers_str = table.concat(tiers, ",")
+    GlobalsSetValue("survival_unlocked_tiers", tiers_str)
     GlobalsSetValue("survival_tier_7_shared", tier_7_shared_unlocked and "1" or "0")
 end
 
 local function load_tier_from_globals()
-    local tier_str = GlobalsGetValue("survival_upgrade_tier", "0")
-    unlocked_tier = tonumber(tier_str) or 0
+    -- Load unlocked_tiers from comma-separated string
+    local tiers_str = GlobalsGetValue("survival_unlocked_tiers", "")
+    unlocked_tiers = {}
+
+    if tiers_str ~= "" then
+        for tier_str in string.gmatch(tiers_str, "[^,]+") do
+            local tier = tonumber(tier_str)
+            if tier then
+                unlocked_tiers[tier] = true
+            end
+        end
+    end
+
+    -- Also check for legacy single-tier format and migrate if needed
+    local legacy_tier = tonumber(GlobalsGetValue("survival_upgrade_tier", "0")) or 0
+    if legacy_tier > 0 and next(unlocked_tiers) == nil then
+        -- Migrate: old system assumed sequential unlocks, so unlock all tiers up to legacy_tier
+        for i = 1, legacy_tier do
+            unlocked_tiers[i] = true
+        end
+        save_tier_to_globals()
+        print("[Survival] Migrated legacy tier " .. legacy_tier .. " to new format")
+    end
+
     tier_7_shared_unlocked = GlobalsGetValue("survival_tier_7_shared", "0") == "1"
-    print("[Survival] Loaded upgrade tier: " .. unlocked_tier .. " (tier 7 shared: " .. tostring(tier_7_shared_unlocked) .. ")")
+
+    local count = 0
+    for _ in pairs(unlocked_tiers) do count = count + 1 end
+    print("[Survival] Loaded " .. count .. " unlocked tiers (tier 7 shared: " .. tostring(tier_7_shared_unlocked) .. ")")
 end
 
 -- Called by holy_mountain_upgrades when THIS player reaches a new holy mountain
+-- holy_mountain_number is the ACTUAL HM tier (1-7) based on depth, NOT visit order
 function base_upgrades.on_holy_mountain_reached(holy_mountain_number)
-    if holy_mountain_number > unlocked_tier then
-        unlocked_tier = holy_mountain_number
+    if not unlocked_tiers[holy_mountain_number] then
+        unlocked_tiers[holy_mountain_number] = true
         save_tier_to_globals()
-        print("[Survival] Upgrade tier increased to: " .. unlocked_tier)
+        print("[Survival] Upgrade tier " .. holy_mountain_number .. " unlocked!")
     end
 end
 
@@ -76,12 +109,26 @@ end
 
 -- Check if tier 7 is unlocked (either locally or via shared)
 function base_upgrades.is_tier_7_available()
-    return unlocked_tier >= 7 or tier_7_shared_unlocked
+    return unlocked_tiers[7] or tier_7_shared_unlocked
 end
 
--- Get current unlocked tier
+-- Get the highest unlocked tier (for compatibility)
 function base_upgrades.get_unlocked_tier()
-    return unlocked_tier
+    local highest = 0
+    for tier, _ in pairs(unlocked_tiers) do
+        if tier > highest then
+            highest = tier
+        end
+    end
+    return highest
+end
+
+-- Check if a specific tier is unlocked
+function base_upgrades.is_tier_unlocked(tier)
+    if tier == 7 then
+        return unlocked_tiers[7] or tier_7_shared_unlocked
+    end
+    return unlocked_tiers[tier] == true
 end
 
 -- Initialize (load tier from persistence)
@@ -93,66 +140,68 @@ end
 -- UPGRADE DEFINITIONS (1x7 grid - one per holy mountain)
 -- ============================================================================
 
--- All available upgrades - one for each of the 7 holy mountains
--- tier: Holy Mountain number required to unlock (1-7)
--- NOTE: Host gets initial Kammi at start, but players can also buy additional ones
+-- ============================================================================
+-- UPGRADE DEFINITIONS (1x6 grid - one per holy mountain)
+-- ============================================================================
+-- These upgrades unlock at each Holy Mountain. When clicked, they open a
+-- "Select One" UI where players choose from 3 reward options (spells/perks).
+-- After choosing, the upgrade slot shows the chosen item's icon and allows
+-- rebuy for 100g. See upgrade_rewards.lua for the reward options.
+--
+-- The icon shown here is the INITIAL icon before the player makes a choice.
+-- Once they choose, upgrade_rewards.lua handles showing the chosen item's icon.
+
 local UPGRADES = {
     {
-        id = "extra_spell_slot",
-        name = "Spell Pouch",
-        description = "Increase your spell inventory by 4 slots.",
-        icon = "data/ui_gfx/inventory/inventory_box.png",
-        cost = 400,
+        id = "digging_tool",
+        name = "Digging Tool",
+        description = "Choose a digging spell to help you explore.",
+        icon = "data/ui_gfx/gun_actions/digger.png",  -- Digging Bolt icon as default
         tier = 1,
         locked_desc = "Reach the first Holy Mountain",
     },
     {
-        id = "potion_refill",
-        name = "Flask Refill",
-        description = "Refill all your flasks with their current contents.",
-        icon = "data/ui_gfx/gun_actions/material_water.png",
-        cost = 300,
+        id = "tier_2_upgrade",
+        name = "Homing Technology",
+        description = "Choose from rotate towards foes, short range homing, or projectile area teleport.",
+        icon = "data/ui_gfx/gun_actions/homing_rotate.png",  -- From HOMING_ROTATE spell
         tier = 2,
         locked_desc = "Reach Holy Mountain #2",
     },
     {
-        id = "health_boost",
-        name = "Vitality Blessing",
-        description = "Permanently gain +25 max HP.",
-        icon = "data/ui_gfx/gun_actions/regeneration_field.png",
-        cost = 500,
+        id = "tier_3_upgrade",
+        name = "Room Clearing",
+        description = "Choose from luminous drill with timer, long distance cast, or destruction.",
+        icon = "data/ui_gfx/gun_actions/luminous_drill_timer.png",  -- From LASER_LUMINOUS_DRILL spell
         tier = 3,
         locked_desc = "Reach Holy Mountain #3",
     },
     {
-        id = "gold_multiplier",
-        name = "Gold Sense",
-        description = "Enemies drop 15% more gold.",
-        icon = "data/ui_gfx/items/goldnugget.png",
-        cost = 600,
+        id = "tier_4_upgrade",
+        name = "Resistances",
+        description = "Choose from fire immunity, toxic sludge immunity, or explosion immunity.",
+        icon = "data/ui_gfx/perk_icons/protection_radioactivity.png",  -- From PROTECTION_RADIOACTIVITY perk
         tier = 4,
         locked_desc = "Reach Holy Mountain #4",
     },
     {
-        id = "respawn_protection",
-        name = "Guardian Angel",
-        description = "Gain 3 seconds of invincibility after respawning.",
-        icon = "data/ui_gfx/gun_actions/shield.png",
-        cost = 700,
+        id = "tier_5_upgrade",
+        name = "Wand Building",
+        description = "Choose from add mana, reduce recharge time, or bloodlust.",
+        icon = "data/ui_gfx/gun_actions/mana.png",  -- From MANA_REDUCE spell (uses same icon as MANA)
         tier = 5,
         locked_desc = "Reach Holy Mountain #5",
     },
     {
-        id = "wand_capacity",
-        name = "Arcane Mastery",
-        description = "All wands gain +2 spell capacity.",
-        icon = "data/ui_gfx/gun_actions/alpha.png",
-        cost = 800,
+        id = "tier_6_upgrade",
+        name = "Wand Upgrades",
+        description = "Choose from faster wands, extra wand capacity, or no more knockback.",
+        icon = "data/ui_gfx/perk_icons/faster_wands.png",  -- From FASTER_WANDS perk
         tier = 6,
         locked_desc = "Reach Holy Mountain #6",
     },
 }
--- Note: Tier 7 (Soul Bond / team revive) removed from grid - may be auto-triggered later
+-- Note: Tier 7 upgrade removed - may be auto-triggered later
 
 -- Grid configuration (1 row, 6 columns for first 6 holy mountains)
 -- Note: HM7 upgrade removed - will be triggered automatically
@@ -179,16 +228,18 @@ function base_upgrades.get_upgrades()
 end
 
 -- Check if a specific upgrade is unlocked based on tier
+-- NOTE: Upgrades are unlocked by visiting the SPECIFIC holy mountain, not sequentially
 function base_upgrades.is_upgrade_unlocked(upgrade)
     if not upgrade then return false end
     local required_tier = upgrade.tier or 1
-    
+
     -- Tier 7 has special handling - unlocked if player reached it OR if shared unlock is active
     if required_tier == 7 then
-        return unlocked_tier >= 7 or tier_7_shared_unlocked
+        return unlocked_tiers[7] or tier_7_shared_unlocked
     end
-    
-    return unlocked_tier >= required_tier
+
+    -- Check if this specific tier has been unlocked
+    return unlocked_tiers[required_tier] == true
 end
 
 -- Check if an upgrade is available for purchase (unlocked AND meets special conditions)
