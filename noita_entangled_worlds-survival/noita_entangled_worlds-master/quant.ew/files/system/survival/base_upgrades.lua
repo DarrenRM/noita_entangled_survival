@@ -6,10 +6,21 @@
 --   name: Display name
 --   description: Tooltip description
 --   icon: Path to icon image
---   cost: Gold cost (0 = free)
+--   cost: Gold cost
+--   tier: Required holy mountain tier to unlock (1-7)
 --   action: Function to execute when purchased
 --
--- To add new upgrades, add them to the UPGRADES table below.
+-- TIER SYSTEM (LOCAL per player, except tier 7):
+-- Each player unlocks their own upgrades as THEY reach Holy Mountains:
+--   Tier 1: First Holy Mountain (after Coal Mines) - Kammi house
+--   Tier 2: Second Holy Mountain (after Snowy Depths)
+--   Tier 3: Third Holy Mountain (after Hiisi Base)
+--   Tier 4: Fourth Holy Mountain (after Underground Jungle)
+--   Tier 5: Fifth Holy Mountain (after The Vault)
+--   Tier 6: Sixth Holy Mountain (after Temple of the Art)
+--   Tier 7: Seventh Holy Mountain (before boss) - SHARED when ANY player reaches
+--
+-- The Kammi house is NOT given at start - players must reach HM1 and purchase it.
 
 local rpc = net.new_rpc_namespace()
 
@@ -23,49 +34,241 @@ function base_upgrades.set_kammi_house(kh)
 end
 
 -- ============================================================================
--- UPGRADE DEFINITIONS
+-- TIER TRACKING (LOCAL per player, except tier 7)
 -- ============================================================================
 
--- All available upgrades (2x2 grid = 4 max slots)
+-- Current unlocked tier for THIS player (updated when they reach holy mountains)
+local unlocked_tier = 0
+
+-- Track if tier 7 was unlocked by ANY player (shared unlock)
+local tier_7_shared_unlocked = false
+
+-- Save/load tier to Globals for persistence
+local function save_tier_to_globals()
+    GlobalsSetValue("survival_upgrade_tier", tostring(unlocked_tier))
+    GlobalsSetValue("survival_tier_7_shared", tier_7_shared_unlocked and "1" or "0")
+end
+
+local function load_tier_from_globals()
+    local tier_str = GlobalsGetValue("survival_upgrade_tier", "0")
+    unlocked_tier = tonumber(tier_str) or 0
+    tier_7_shared_unlocked = GlobalsGetValue("survival_tier_7_shared", "0") == "1"
+    print("[Survival] Loaded upgrade tier: " .. unlocked_tier .. " (tier 7 shared: " .. tostring(tier_7_shared_unlocked) .. ")")
+end
+
+-- Called by holy_mountain_upgrades when THIS player reaches a new holy mountain
+function base_upgrades.on_holy_mountain_reached(holy_mountain_number)
+    if holy_mountain_number > unlocked_tier then
+        unlocked_tier = holy_mountain_number
+        save_tier_to_globals()
+        print("[Survival] Upgrade tier increased to: " .. unlocked_tier)
+    end
+end
+
+-- Called when ANY player reaches holy mountain 7 (shared unlock)
+function base_upgrades.on_tier_7_shared_unlock()
+    if not tier_7_shared_unlocked then
+        tier_7_shared_unlocked = true
+        save_tier_to_globals()
+        print("[Survival] Tier 7 shared unlock activated!")
+    end
+end
+
+-- Check if tier 7 is unlocked (either locally or via shared)
+function base_upgrades.is_tier_7_available()
+    return unlocked_tier >= 7 or tier_7_shared_unlocked
+end
+
+-- Get current unlocked tier
+function base_upgrades.get_unlocked_tier()
+    return unlocked_tier
+end
+
+-- Initialize (load tier from persistence)
+function base_upgrades.initialize()
+    load_tier_from_globals()
+end
+
+-- ============================================================================
+-- UPGRADE DEFINITIONS (1x7 grid - one per holy mountain)
+-- ============================================================================
+
+-- All available upgrades - one for each of the 7 holy mountains
+-- tier: Holy Mountain number required to unlock (1-7)
+-- NOTE: Host gets initial Kammi at start, but players can also buy additional ones
 local UPGRADES = {
     {
-        id = "relocate_base",
-        name = "Relocate Base",
-        description = "Get another Kammi to place a new base location.",
-        icon = "data/ui_gfx/items/safe_haven.png",
-        cost = 0,  -- Gold cost (0 for now)
+        id = "extra_spell_slot",
+        name = "Spell Pouch",
+        description = "Increase your spell inventory by 4 slots.",
+        icon = "data/ui_gfx/inventory/inventory_box.png",
+        cost = 400,
+        tier = 1,
+        locked_desc = "Reach the first Holy Mountain",
     },
-    -- Future upgrades can be added here:
-    -- {
-    --     id = "expand_storage",
-    --     name = "Expand Storage",
-    --     description = "Increase base storage capacity by 12 slots.",
-    --     icon = "data/ui_gfx/inventory/inventory_box.png",
-    --     cost = 500,
-    -- },
-    -- {
-    --     id = "auto_heal",
-    --     name = "Healing Aura",
-    --     description = "Slowly regenerate health while inside the base.",
-    --     icon = "data/ui_gfx/status_indicators/heart.png",
-    --     cost = 1000,
-    -- },
+    {
+        id = "potion_refill",
+        name = "Flask Refill",
+        description = "Refill all your flasks with their current contents.",
+        icon = "data/ui_gfx/gun_actions/material_water.png",
+        cost = 300,
+        tier = 2,
+        locked_desc = "Reach Holy Mountain #2",
+    },
+    {
+        id = "health_boost",
+        name = "Vitality Blessing",
+        description = "Permanently gain +25 max HP.",
+        icon = "data/ui_gfx/gun_actions/regeneration_field.png",
+        cost = 500,
+        tier = 3,
+        locked_desc = "Reach Holy Mountain #3",
+    },
+    {
+        id = "gold_multiplier",
+        name = "Gold Sense",
+        description = "Enemies drop 15% more gold.",
+        icon = "data/ui_gfx/items/goldnugget.png",
+        cost = 600,
+        tier = 4,
+        locked_desc = "Reach Holy Mountain #4",
+    },
+    {
+        id = "respawn_protection",
+        name = "Guardian Angel",
+        description = "Gain 3 seconds of invincibility after respawning.",
+        icon = "data/ui_gfx/gun_actions/shield.png",
+        cost = 700,
+        tier = 5,
+        locked_desc = "Reach Holy Mountain #5",
+    },
+    {
+        id = "wand_capacity",
+        name = "Arcane Mastery",
+        description = "All wands gain +2 spell capacity.",
+        icon = "data/ui_gfx/gun_actions/alpha.png",
+        cost = 800,
+        tier = 6,
+        locked_desc = "Reach Holy Mountain #6",
+    },
 }
+-- Note: Tier 7 (Soul Bond / team revive) removed from grid - may be auto-triggered later
 
--- Grid configuration
-local UPGRADE_COLS = 2
-local UPGRADE_ROWS = 2
+-- Grid configuration (1 row, 6 columns for first 6 holy mountains)
+-- Note: HM7 upgrade removed - will be triggered automatically
+local UPGRADE_COLS = 6
+local UPGRADE_ROWS = 1
+
+-- Relocate upgrade - always unlocked, appears in separate section
+local RELOCATE_UPGRADE = {
+    id = "relocate_kammi",
+    name = "Kammi",
+    description = "Get a Kammi to place or relocate your team's base.",
+    icon = "data/ui_gfx/items/safe_haven.png",
+    cost = 350,
+    always_unlocked = true,  -- No tier requirement
+}
 
 -- ============================================================================
 -- PUBLIC ACCESSORS
 -- ============================================================================
 
+-- Get all upgrades (including locked ones)
 function base_upgrades.get_upgrades()
     return UPGRADES
 end
 
+-- Check if a specific upgrade is unlocked based on tier
+function base_upgrades.is_upgrade_unlocked(upgrade)
+    if not upgrade then return false end
+    local required_tier = upgrade.tier or 1
+    
+    -- Tier 7 has special handling - unlocked if player reached it OR if shared unlock is active
+    if required_tier == 7 then
+        return unlocked_tier >= 7 or tier_7_shared_unlocked
+    end
+    
+    return unlocked_tier >= required_tier
+end
+
+-- Check if an upgrade is available for purchase (unlocked AND meets special conditions)
+function base_upgrades.is_upgrade_available(upgrade)
+    if not upgrade then return false end
+    
+    -- First check if tier is unlocked
+    if not base_upgrades.is_upgrade_unlocked(upgrade) then
+        return false
+    end
+    
+    -- Check if upgrade requires base to exist
+    if upgrade.requires_base then
+        if not (kammi_house and kammi_house.is_placed()) then
+            return false
+        end
+    end
+    
+    return true
+end
+
+-- Get the reason an upgrade is not available (for UI display)
+function base_upgrades.get_unavailable_reason(upgrade)
+    if not upgrade then return "Unknown upgrade" end
+    
+    -- Check tier lock first
+    if not base_upgrades.is_upgrade_unlocked(upgrade) then
+        return upgrade.locked_desc or ("Reach Holy Mountain #" .. (upgrade.tier or 1))
+    end
+    
+    -- Check if requires base
+    if upgrade.requires_base and not (kammi_house and kammi_house.is_placed()) then
+        return "Place your base first"
+    end
+    
+    return nil  -- Available
+end
+
+-- Get only upgrades that are currently unlocked
+function base_upgrades.get_available_upgrades()
+    local available = {}
+    for _, upgrade in ipairs(UPGRADES) do
+        if base_upgrades.is_upgrade_unlocked(upgrade) then
+            table.insert(available, upgrade)
+        end
+    end
+    return available
+end
+
+-- Get upgrades with their unlock status (for UI display)
+-- Returns: { upgrade, is_unlocked, locked_reason }
+function base_upgrades.get_upgrades_with_status()
+    local result = {}
+    for _, upgrade in ipairs(UPGRADES) do
+        local is_unlocked = base_upgrades.is_upgrade_unlocked(upgrade)
+        local locked_reason = nil
+        if not is_unlocked then
+            locked_reason = upgrade.locked_desc or ("Reach Holy Mountain #" .. (upgrade.tier or 1) .. " to unlock")
+        end
+        table.insert(result, {
+            upgrade = upgrade,
+            is_unlocked = is_unlocked,
+            locked_reason = locked_reason,
+        })
+    end
+    return result
+end
+
 function base_upgrades.get_grid_size()
     return UPGRADE_COLS, UPGRADE_ROWS
+end
+
+-- Get the relocate upgrade (always unlocked, separate section)
+function base_upgrades.get_relocate_upgrade()
+    return RELOCATE_UPGRADE
+end
+
+-- Check if relocate upgrade is available (always true)
+function base_upgrades.is_relocate_available()
+    return true
 end
 
 -- ============================================================================
@@ -105,15 +308,21 @@ function base_upgrades.purchase(upgrade)
 end
 
 function base_upgrades.execute_upgrade(upgrade_id)
-    if upgrade_id == "relocate_base" then
-        return base_upgrades.give_relocate_kammi()
+    if upgrade_id == "relocate_kammi" then
+        return base_upgrades.give_kammi()
+    elseif upgrade_id == "extra_spell_slot" then
+        return base_upgrades.add_spell_slots()
+    elseif upgrade_id == "potion_refill" then
+        return base_upgrades.refill_potions()
+    elseif upgrade_id == "health_boost" then
+        return base_upgrades.add_health_boost()
+    elseif upgrade_id == "gold_multiplier" then
+        return base_upgrades.enable_gold_multiplier()
+    elseif upgrade_id == "respawn_protection" then
+        return base_upgrades.enable_respawn_protection()
+    elseif upgrade_id == "wand_capacity" then
+        return base_upgrades.add_wand_capacity()
     end
-    
-    -- Add more upgrade handlers here as needed
-    -- elseif upgrade_id == "expand_storage" then
-    --     return base_upgrades.expand_storage()
-    -- elseif upgrade_id == "auto_heal" then
-    --     return base_upgrades.enable_auto_heal()
     
     print("[Survival] Unknown upgrade: " .. upgrade_id)
     return false
@@ -123,20 +332,20 @@ end
 -- UPGRADE IMPLEMENTATIONS
 -- ============================================================================
 
-function base_upgrades.give_relocate_kammi()
+-- Tier 1: Kammi - Give the player a Kammi (initial or relocation depending on base state)
+function base_upgrades.give_kammi()
     local player_entity = ctx.my_player.entity
     if not player_entity or not EntityGetIsAlive(player_entity) then
         GamePrint("Error: Player not found!")
         return false
     end
     
-    -- Use kammi_house.give_to_player with is_relocation = true
-    -- This properly tracks the Kammi and handles all the inventory logic
-    -- It returns false if inventory is full
     if kammi_house then
-        local success = kammi_house.give_to_player(player_entity, true)  -- true = is_relocation
+        -- If base already exists, this is a relocation Kammi
+        -- If no base yet, this is an initial placement Kammi
+        local is_relocation = kammi_house.is_placed()
+        local success = kammi_house.give_to_player(player_entity, is_relocation)
         if not success then
-            -- Inventory full or other error - give_to_player already showed the message
             return false
         end
         return true
@@ -145,6 +354,127 @@ function base_upgrades.give_relocate_kammi()
         GamePrint("Error: Could not create Kammi item")
         return false
     end
+end
+
+-- Tier 2: Spell Pouch - Increase spell inventory (placeholder)
+function base_upgrades.add_spell_slots()
+    GamePrint("Spell Pouch upgrade purchased!")
+    -- TODO: Implement spell slot increase
+    -- This would require modifying the player's inventory_full size
+    print("[Survival] Spell Pouch upgrade - implementation pending")
+    return true
+end
+
+-- Tier 2: Flask Refill - Refill all flasks
+function base_upgrades.refill_potions()
+    local player_entity = ctx.my_player.entity
+    if not player_entity or not EntityGetIsAlive(player_entity) then
+        GamePrint("Error: Player not found!")
+        return false
+    end
+    
+    -- Find player's inventory_quick (where flasks are held)
+    local inventory = EntityGetFirstComponentIncludingDisabled(player_entity, "InventoryGuiComponent")
+    local children = EntityGetAllChildren(player_entity) or {}
+    
+    local refilled_count = 0
+    for _, child_entity in ipairs(children) do
+        if EntityGetName(child_entity) == "inventory_quick" then
+            local items = EntityGetAllChildren(child_entity) or {}
+            for _, item in ipairs(items) do
+                local material_inv = EntityGetFirstComponentIncludingDisabled(item, "MaterialInventoryComponent")
+                if material_inv then
+                    -- This is a flask/potion - refill it
+                    local count_per_material = ComponentGetValue2(material_inv, "count_per_material_type")
+                    if count_per_material then
+                        -- Find the first non-zero material and refill it to max (1000)
+                        for mat_idx, count in ipairs(count_per_material) do
+                            if count > 0 then
+                                count_per_material[mat_idx] = 1000  -- Full flask
+                                refilled_count = refilled_count + 1
+                                break
+                            end
+                        end
+                        ComponentSetValue2(material_inv, "count_per_material_type", count_per_material)
+                    end
+                end
+            end
+        end
+    end
+    
+    if refilled_count > 0 then
+        GamePrint("Refilled " .. refilled_count .. " flask(s)!")
+    else
+        GamePrint("No flasks to refill!")
+    end
+    
+    print("[Survival] Flask Refill - refilled " .. refilled_count .. " flasks")
+    return true
+end
+
+-- Tier 3: Vitality Blessing - Permanent HP boost
+function base_upgrades.add_health_boost()
+    local player_entity = ctx.my_player.entity
+    if not player_entity or not EntityGetIsAlive(player_entity) then
+        GamePrint("Error: Player not found!")
+        return false
+    end
+    
+    local damage_model = EntityGetFirstComponentIncludingDisabled(player_entity, "DamageModelComponent")
+    if damage_model then
+        local max_hp = ComponentGetValue2(damage_model, "max_hp")
+        local current_hp = ComponentGetValue2(damage_model, "hp")
+        local new_max_hp = max_hp + 0.25  -- 25 HP (in Noita units, 1 heart = 0.04)
+        
+        ComponentSetValue2(damage_model, "max_hp", new_max_hp)
+        ComponentSetValue2(damage_model, "hp", current_hp + 0.25)  -- Also heal the new amount
+        
+        GamePrint("Max HP increased by 25!")
+        print("[Survival] Vitality Blessing: max_hp " .. max_hp .. " -> " .. new_max_hp)
+        return true
+    end
+    
+    GamePrint("Error: Could not apply health boost")
+    return false
+end
+
+-- Tier 4: Gold Sense - More gold drops (placeholder - requires perk-like effect)
+function base_upgrades.enable_gold_multiplier()
+    GamePrint("Gold Sense upgrade purchased!")
+    -- TODO: Implement gold multiplier
+    -- This would require adding a game effect or modifying enemy drop tables
+    GlobalsSetValue("survival_gold_multiplier", "1")
+    print("[Survival] Gold Sense upgrade - implementation pending")
+    return true
+end
+
+-- Tier 5: Guardian Angel - Longer respawn invincibility (placeholder)
+function base_upgrades.enable_respawn_protection()
+    GamePrint("Guardian Angel upgrade purchased!")
+    -- This will be checked by survival.lua during respawn
+    GlobalsSetValue("survival_respawn_protection", "1")
+    print("[Survival] Guardian Angel upgrade enabled")
+    return true
+end
+
+-- Tier 6: Arcane Mastery - Wand capacity boost (placeholder)
+function base_upgrades.add_wand_capacity()
+    GamePrint("Arcane Mastery upgrade purchased!")
+    -- TODO: Implement wand capacity increase
+    -- This would require modifying wand entities
+    GlobalsSetValue("survival_wand_capacity_boost", "1")
+    print("[Survival] Arcane Mastery upgrade - implementation pending")
+    return true
+end
+
+-- Tier 7: Soul Bond - Team revive system (placeholder)
+function base_upgrades.enable_team_revive()
+    GamePrint("Soul Bond upgrade purchased!")
+    -- TODO: Implement team revive system
+    -- This would require significant death handling changes
+    GlobalsSetValue("survival_team_revive", "1")
+    print("[Survival] Soul Bond upgrade - implementation pending")
+    return true
 end
 
 -- ============================================================================
@@ -173,4 +503,5 @@ function rpc.upgrade_purchased(upgrade_id)
 end
 
 return base_upgrades
+
 

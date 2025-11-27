@@ -109,6 +109,7 @@ function module.on_late_init()
     if holy_mountain_upgrades then
         holy_mountain_upgrades.set_kammi_house(kammi_house)
         holy_mountain_upgrades.set_base_storage(base_storage)
+        holy_mountain_upgrades.set_base_upgrades(base_upgrades)
         -- Load last Holy Mountain checkpoint from persistence
         holy_mountain_upgrades.load_checkpoint_from_globals()
     end
@@ -121,6 +122,11 @@ function module.on_late_init()
     -- Initialize dropped backpack system (loads persisted backpacks)
     if dropped_backpack then
         dropped_backpack.initialize()
+    end
+    
+    -- Initialize base upgrades (loads tier from persistence)
+    if base_upgrades then
+        base_upgrades.initialize()
     end
     
     print("[Survival] Survival mode initialized")

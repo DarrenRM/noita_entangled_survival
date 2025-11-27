@@ -101,6 +101,9 @@ local GRID_ROWS = 6
 local SLOT_SIZE = 18
 local SLOT_PADDING = 1
 
+-- Upgrade grid uses more spacing
+local UPGRADE_SLOT_PADDING = 3
+
 -- Deposit check interval (frames)
 local DEPOSIT_CHECK_INTERVAL = 30  -- Check every 0.5 seconds
 local last_deposit_check = 0
@@ -1014,8 +1017,8 @@ function base_storage.render_ui()
     -- Calculate panel size (wider to accommodate upgrades section)
     local inventory_grid_w = GRID_COLS * (SLOT_SIZE + SLOT_PADDING) + SLOT_PADDING
     local inventory_grid_h = GRID_ROWS * (SLOT_SIZE + SLOT_PADDING) + SLOT_PADDING
-    local upgrade_grid_w = UPGRADE_COLS * (SLOT_SIZE + SLOT_PADDING) + SLOT_PADDING
-    local upgrade_grid_h = UPGRADE_ROWS * (SLOT_SIZE + SLOT_PADDING) + SLOT_PADDING
+    local upgrade_grid_w = UPGRADE_COLS * (SLOT_SIZE + UPGRADE_SLOT_PADDING) + UPGRADE_SLOT_PADDING
+    local upgrade_grid_h = UPGRADE_ROWS * (SLOT_SIZE + UPGRADE_SLOT_PADDING) + UPGRADE_SLOT_PADDING
     local section_gap = 15  -- Gap between inventory and upgrades
     local header_h = 20
     local label_h = 15  -- Height for section labels
@@ -1133,13 +1136,17 @@ function base_storage.render_ui()
     GuiZSetForNextWidget(gui, -101)
     GuiText(gui, upgrade_x, upgrade_label_y, "Upgrades")
     
-    -- Render 2x2 upgrade grid
+    -- Track if upgrade is locked for tooltip display
+    local hovered_upgrade_locked = false
+    local hovered_upgrade_locked_reason = nil
+    
+    -- Render 1x6 upgrade grid (one upgrade per holy mountain, except HM7)
     local UPGRADES = base_upgrades and base_upgrades.get_upgrades() or {}
     local upgrade_slot_index = 0
     for row = 0, UPGRADE_ROWS - 1 do
         for col = 0, UPGRADE_COLS - 1 do
-            local sx = upgrade_x + col * (SLOT_SIZE + SLOT_PADDING)
-            local sy = upgrade_grid_y + row * (SLOT_SIZE + SLOT_PADDING)
+            local sx = upgrade_x + col * (SLOT_SIZE + UPGRADE_SLOT_PADDING)
+            local sy = upgrade_grid_y + row * (SLOT_SIZE + UPGRADE_SLOT_PADDING)
             
             local widget_id = 5000 + row * UPGRADE_COLS + col
             upgrade_slot_index = upgrade_slot_index + 1
@@ -1147,36 +1154,129 @@ function base_storage.render_ui()
             local upgrade = UPGRADES[upgrade_slot_index]
             
             if upgrade then
-                -- Clickable upgrade slot
-                local clicked = GuiImageButton(gui, widget_id, sx, sy, "", "data/ui_gfx/inventory/inventory_box.png")
-                local _, _, hovered, bx, by, bw, bh = GuiGetPreviousWidgetInfo(gui)
+                -- Check if upgrade is unlocked
+                local is_unlocked = base_upgrades and base_upgrades.is_upgrade_unlocked(upgrade) or false
                 
-                -- Show upgrade icon
-                local icon_path = upgrade.icon or "data/ui_gfx/gun_actions/unidentified.png"
-                local icon_w, icon_h = GuiGetImageDimensions(gui, icon_path, 1)
-                local icon_x = bx + (bw / 2) - (icon_w / 2)
-                local icon_y = by + (bh / 2) - (icon_h / 2)
-                
-                GuiZSetForNextWidget(gui, -10)
-                GuiImage(gui, widget_id + 500, icon_x, icon_y, icon_path, 1, 1, 1)
-                
-                if clicked then
-                    -- Delegate to base_upgrades module
-                    if base_upgrades then
-                        base_upgrades.purchase(upgrade)
+                if is_unlocked then
+                    -- UNLOCKED: Clickable upgrade slot (same style as inventory)
+                    local clicked = GuiImageButton(gui, widget_id, sx, sy, "", "data/ui_gfx/inventory/inventory_box.png")
+                    local _, _, hovered, bx, by, bw, bh = GuiGetPreviousWidgetInfo(gui)
+                    
+                    -- Show upgrade icon (full brightness, centered)
+                    local icon_path = upgrade.icon or "data/ui_gfx/gun_actions/unidentified.png"
+                    local icon_w, icon_h = GuiGetImageDimensions(gui, icon_path, 1)
+                    local icon_x = bx + (bw / 2) - (icon_w / 2)
+                    local icon_y = by + (bh / 2) - (icon_h / 2)
+                    
+                    GuiZSetForNextWidget(gui, -10)
+                    GuiImage(gui, widget_id + 500, icon_x, icon_y, icon_path, 1, 1, 1)
+                    
+                    if clicked then
+                        -- Delegate to base_upgrades module
+                        if base_upgrades then
+                            base_upgrades.purchase(upgrade)
+                        end
+                        base_storage.close()
+                        return
                     end
-                    base_storage.close()
-                    return
-                end
-                
-                -- Track hovered upgrade for tooltip
-                if hovered then
-                    hovered_upgrade = upgrade
+                    
+                    -- Track hovered upgrade for tooltip
+                    if hovered then
+                        hovered_upgrade = upgrade
+                        hovered_upgrade_locked = false
+                    end
+                else
+                    -- LOCKED: Greyed out slot (same style as inventory, dimmed)
+                    GuiColorSetForNextWidget(gui, 0.5, 0.5, 0.5, 0.7)
+                    GuiImage(gui, widget_id, sx, sy, "data/ui_gfx/inventory/inventory_box.png", 0.5, 1, 1)
+                    local _, _, hovered, bx, by, bw, bh = GuiGetPreviousWidgetInfo(gui)
+                    
+                    -- Show upgrade icon (dimmed, centered)
+                    local icon_path = upgrade.icon or "data/ui_gfx/gun_actions/unidentified.png"
+                    local icon_w, icon_h = GuiGetImageDimensions(gui, icon_path, 1)
+                    local icon_x = bx + (bw / 2) - (icon_w / 2)
+                    local icon_y = by + (bh / 2) - (icon_h / 2)
+                    
+                    GuiZSetForNextWidget(gui, -10)
+                    GuiColorSetForNextWidget(gui, 0.4, 0.4, 0.4, 0.6)
+                    GuiImage(gui, widget_id + 500, icon_x, icon_y, icon_path, 0.5, 1, 1)
+                    
+                    -- Track hovered locked upgrade for tooltip
+                    if hovered then
+                        hovered_upgrade = upgrade
+                        hovered_upgrade_locked = true
+                        hovered_upgrade_locked_reason = "Reach deeper to unlock"
+                    end
                 end
             else
-                -- Empty upgrade slot (locked/future) - dimmed appearance
-                GuiZSetForNextWidget(gui, 10)
+                -- Empty upgrade slot (no upgrade defined) - dimmed appearance
                 GuiImage(gui, widget_id, sx, sy, "data/ui_gfx/inventory/inventory_box.png", 0.3, 1, 1)
+            end
+        end
+    end
+    
+    -- Explainer text below inventory grid (left side)
+    local inv_explainer_y = inv_grid_y + inventory_grid_h + 3
+    GuiColorSetForNextWidget(gui, 0.6, 0.6, 0.6, 1)
+    GuiZSetForNextWidget(gui, -101)
+    GuiText(gui, inv_x, inv_explainer_y, "Drop Items to Store")
+    
+    -- Explainer text below upgrade grid (right side)
+    local explainer_y = upgrade_grid_y + upgrade_grid_h + 3
+    GuiColorSetForNextWidget(gui, 0.6, 0.6, 0.6, 1)
+    GuiZSetForNextWidget(gui, -101)
+    GuiText(gui, upgrade_x, explainer_y, "Reach deeper to unlock upgrades.")
+    
+    -- ========================================
+    -- RELOCATE SECTION (1x1 Kammi - always unlocked)
+    -- ========================================
+    local relocate_label_y = explainer_y + 20
+    local relocate_grid_y = relocate_label_y + label_h
+    
+    -- "Relocate" label
+    GuiZSetForNextWidget(gui, -101)
+    GuiText(gui, upgrade_x, relocate_label_y, "Relocate")
+    
+    -- Render 1x1 relocate slot
+    local relocate_upgrade = base_upgrades and base_upgrades.get_relocate_upgrade() or nil
+    if relocate_upgrade then
+        local sx = upgrade_x
+        local sy = relocate_grid_y
+        local widget_id = 6000
+        
+        -- Clickable slot (same style as inventory)
+        local clicked = GuiImageButton(gui, widget_id, sx, sy, "", "data/ui_gfx/inventory/inventory_box.png")
+        local _, _, hovered, bx, by, bw, bh = GuiGetPreviousWidgetInfo(gui)
+        
+        -- Upgrade icon (centered)
+        local icon_path = relocate_upgrade.icon or "data/ui_gfx/items/safe_haven.png"
+        local icon_w, icon_h = GuiGetImageDimensions(gui, icon_path, 1)
+        local icon_x = bx + (bw / 2) - (icon_w / 2)
+        local icon_y = by + (bh / 2) - (icon_h / 2)
+        
+        GuiZSetForNextWidget(gui, -10)
+        GuiImage(gui, widget_id + 500, icon_x, icon_y, icon_path, 1, 1, 1)
+        
+        if hovered then
+            hovered_upgrade = relocate_upgrade
+            hovered_upgrade_locked = false
+        end
+        
+        if clicked then
+            -- Try to purchase the relocate upgrade
+            local player_entity = ctx.my_player.entity
+            local wallet = player_entity and EntityGetFirstComponentIncludingDisabled(player_entity, "WalletComponent")
+            local gold = wallet and ComponentGetValue2(wallet, "money") or 0
+            
+            if gold >= relocate_upgrade.cost then
+                -- Deduct gold and execute
+                ComponentSetValue2(wallet, "money", gold - relocate_upgrade.cost)
+                GamePrint("Purchased: " .. relocate_upgrade.name)
+                if base_upgrades then
+                    base_upgrades.execute_upgrade(relocate_upgrade.id)
+                end
+            else
+                GamePrint("Not enough gold! Need " .. relocate_upgrade.cost .. "g")
             end
         end
     end
@@ -1184,12 +1284,13 @@ function base_storage.render_ui()
     -- ========================================
     -- TOOLTIPS
     -- ========================================
-        local tooltip_x = panel_x + panel_w + 5
+        -- Position tooltip to the LEFT of the panel (panel is wide with 1x6 grid)
+        local tooltip_x = panel_x - 120
         local tooltip_y = panel_y
         
     -- Helper function for text with gray color (like the game's tooltips)
         local function gui_text_shadow(x, y, text, z)
-            z = z or -101
+            z = z or -201
             GuiColorSetForNextWidget(gui, 0.8, 0.8, 0.8, 1)
             GuiZSetForNextWidget(gui, z)
             GuiText(gui, x, y, text)
@@ -1201,40 +1302,55 @@ function base_storage.render_ui()
         GuiLayoutBeginHorizontal(gui, tooltip_x, tooltip_y, true)
         GuiLayoutBeginVertical(gui, 0, 0)
         
-        -- Upgrade name (uppercase)
-        GuiColorSetForNextWidget(gui, 1, 1, 1, 1)
-                GuiZSetForNextWidget(gui, -101)
+        -- Upgrade name (uppercase) - grey if locked
+        if hovered_upgrade_locked then
+            GuiColorSetForNextWidget(gui, 0.5, 0.5, 0.5, 1)
+        else
+            GuiColorSetForNextWidget(gui, 1, 1, 1, 1)
+        end
+        GuiZSetForNextWidget(gui, -201)
         GuiText(gui, 0, 0, hovered_upgrade.name:upper())
         
         -- Description
         if hovered_upgrade.description and hovered_upgrade.description ~= "" then
-            GuiZSetForNextWidget(gui, -101)
+            GuiZSetForNextWidget(gui, -201)
             GuiText(gui, 0, -4, " ")
-            GuiColorSetForNextWidget(gui, 0.7, 0.7, 0.7, 1)
-            GuiZSetForNextWidget(gui, -101)
+            if hovered_upgrade_locked then
+                GuiColorSetForNextWidget(gui, 0.4, 0.4, 0.4, 1)
+            else
+                GuiColorSetForNextWidget(gui, 0.7, 0.7, 0.7, 1)
+            end
+            GuiZSetForNextWidget(gui, -201)
             GuiText(gui, 0, 0, hovered_upgrade.description)
         end
         
-        -- Cost
-        GuiZSetForNextWidget(gui, -101)
+        -- Cost or Locked status
+        GuiZSetForNextWidget(gui, -201)
         GuiText(gui, 0, -4, " ")
-        if hovered_upgrade.cost == 0 then
+        if hovered_upgrade_locked then
+            -- Show locked message in red/orange
+            GuiColorSetForNextWidget(gui, 0.8, 0.4, 0.2, 1)
+            GuiZSetForNextWidget(gui, -201)
+            GuiText(gui, 0, 0, hovered_upgrade_locked_reason or "Reach deeper to unlock")
+        elseif hovered_upgrade.cost == 0 then
             GuiColorSetForNextWidget(gui, 0.5, 1, 0.5, 1)  -- Green for free
             gui_text_shadow(0, 0, "Cost: FREE")
         else
             gui_text_shadow(0, 0, "Cost: " .. hovered_upgrade.cost .. "g")
         end
         
-        -- Click to purchase
-        GuiZSetForNextWidget(gui, -101)
-        GuiText(gui, 0, -4, " ")
-        GuiColorSetForNextWidget(gui, 0.6, 0.6, 0.6, 1)
-        GuiZSetForNextWidget(gui, -101)
-        GuiText(gui, 0, 0, "Click to purchase")
+        -- Click to purchase (only if unlocked)
+        if not hovered_upgrade_locked then
+            GuiZSetForNextWidget(gui, -201)
+            GuiText(gui, 0, -4, " ")
+            GuiColorSetForNextWidget(gui, 0.6, 0.6, 0.6, 1)
+            GuiZSetForNextWidget(gui, -201)
+            GuiText(gui, 0, 0, "Click to purchase")
+        end
         
         GuiLayoutEnd(gui)
         GuiLayoutEnd(gui)
-        GuiZSetForNextWidget(gui, -100)
+        GuiZSetForNextWidget(gui, -200)
         GuiEndAutoBoxNinePiece(gui)
         
     -- Render tooltip for hovered inventory item
@@ -1250,21 +1366,21 @@ function base_storage.render_ui()
                 -- Spell name (uppercase)
                 local spell_name = GameTextGetTranslatedOrNot(lookup.name or hovered_item.action_id)
                 GuiColorSetForNextWidget(gui, 1, 1, 1, 1)
-                GuiZSetForNextWidget(gui, -101)
+                GuiZSetForNextWidget(gui, -201)
                 GuiText(gui, 0, 0, spell_name:upper())
                 
                 -- Description
                 local desc = GameTextGetTranslatedOrNot(lookup.description or "")
                 if desc and desc ~= "" then
-                    GuiZSetForNextWidget(gui, -101)
+                    GuiZSetForNextWidget(gui, -201)
                     GuiText(gui, 0, -4, " ")
                     GuiColorSetForNextWidget(gui, 0.7, 0.7, 0.7, 1)
-                    GuiZSetForNextWidget(gui, -101)
+                    GuiZSetForNextWidget(gui, -201)
                     GuiText(gui, 0, 0, desc)
                 end
                 
                 -- Spacer
-                GuiZSetForNextWidget(gui, -101)
+                GuiZSetForNextWidget(gui, -201)
                 GuiText(gui, 0, -4, " ")
                 
                 -- Type
@@ -1281,7 +1397,7 @@ function base_storage.render_ui()
                 end
             else
                 -- Fallback for unknown spell
-                GuiZSetForNextWidget(gui, -101)
+                GuiZSetForNextWidget(gui, -201)
                 GuiText(gui, 0, 0, hovered_item.action_id:upper())
             end
             
@@ -1306,21 +1422,21 @@ function base_storage.render_ui()
             end
             
             GuiColorSetForNextWidget(gui, 1, 1, 1, 1)
-            GuiZSetForNextWidget(gui, -101)
+            GuiZSetForNextWidget(gui, -201)
             GuiText(gui, 0, 0, display_name)
             
             -- Description
             local desc = GameTextGetTranslatedOrNot("$item_description_potion")
             if desc and desc ~= "" then
-                GuiZSetForNextWidget(gui, -101)
+                GuiZSetForNextWidget(gui, -201)
                 GuiText(gui, 0, -4, " ")
                 GuiColorSetForNextWidget(gui, 0.7, 0.7, 0.7, 1)
-                GuiZSetForNextWidget(gui, -101)
+                GuiZSetForNextWidget(gui, -201)
                 GuiText(gui, 0, 0, desc)
             end
             
             -- Material amount
-            GuiZSetForNextWidget(gui, -101)
+            GuiZSetForNextWidget(gui, -201)
             GuiText(gui, 0, -4, " ")
             gui_text_shadow(0, 0, mat_name .. ": " .. tostring(hovered_item.material_amount or 1000))
             
@@ -1332,29 +1448,25 @@ function base_storage.render_ui()
             end
             
             GuiColorSetForNextWidget(gui, 1, 1, 1, 1)
-            GuiZSetForNextWidget(gui, -101)
+            GuiZSetForNextWidget(gui, -201)
             GuiText(gui, 0, 0, display_name:upper())
         end
         
         -- Footer: Click to withdraw
-        GuiZSetForNextWidget(gui, -101)
+        GuiZSetForNextWidget(gui, -201)
         GuiText(gui, 0, -4, " ")
         GuiColorSetForNextWidget(gui, 0.6, 0.6, 0.6, 1)
-        GuiZSetForNextWidget(gui, -101)
+        GuiZSetForNextWidget(gui, -201)
         GuiText(gui, 0, 0, "Click to withdraw")
         
         GuiLayoutEnd(gui)
         GuiLayoutEnd(gui)
-        GuiZSetForNextWidget(gui, -100)
+        GuiZSetForNextWidget(gui, -200)
         GuiEndAutoBoxNinePiece(gui)
     end
     
     -- Footer
     local footer_y = inv_grid_y + inventory_grid_h + 5
-    
-    -- Help text
-    GuiZSetForNextWidget(gui, -101)
-    GuiText(gui, panel_x + panel_w - 90, footer_y, "Drop items to store")
     
     -- Close on Escape
     if InputIsKeyJustDown(41) then
