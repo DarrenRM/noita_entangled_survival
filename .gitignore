@@ -12,6 +12,7 @@ __pycache__/
 
 # IDE
 .idea/
+.vscode/
 *.swp
 *.swo
 *~
@@ -36,6 +37,9 @@ desktop.ini
 
 # Reference data (not to be committed)
 noitadata-main/
+
+# Development files (local setup, notes, etc.)
+dev/
 
 # Build outputs (we'll build these ourselves)
 noita_entangled_worlds-survival/noita_entangled_worlds-master/noita-proxy/target/
